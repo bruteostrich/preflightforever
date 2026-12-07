@@ -1,3 +1,6 @@
 node_modules/
 dist/
 *.log
+
+# Retired 0.5.0 ground-travel data (about 5 MB of walking mesh); kept locally, not in the repository.
+research/ground/

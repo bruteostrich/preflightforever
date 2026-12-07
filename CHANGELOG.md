@@ -1,5 +1,12 @@
 # Preflight Forever changelog
 
+## 0.6.1
+
+- The minimap button now matches the size of your other minimap buttons. In 0.6.0 it was a fixed 32 screen pixels, about half size on 1440p and 4K displays.
+- Dragging the minimap button now follows the cursor correctly.
+- When no flight master is in your zone or a directly connected one (for example on Zephras Isle), the planner now uses the closest flight point on the continent instead of showing no departure, labeled "outside connected zones".
+- Elwynn Forest and Duskwood now count as connected zones.
+
 ## 0.6.0
 
 This release addresses player feedback about finding the addon, reading the planner, and having no way to adjust its size.
@@ -14,26 +21,6 @@ This release addresses player feedback about finding the addon, reading the plan
 **After updating:** type `/reload`. Both size sliders default to **100%**; open `/pf options` to adjust them for your display. If you cannot find either button, `/pf` opens the planner directly and `/pf reset` restores the default layout. Your existing per-character flight data is preserved.
 
 **Also included since 0.3.6:** native flight-master parchment maps and gray intermediate route markers; destination details in both a tooltip and the bottom panel, with an option to hide the tooltip; and departure selection limited to your current zone and directly connected neighboring zones before choosing the closest eligible flight master by map distance.
-
-## 0.5.1
-
-- Replaced terrain routing with a simple zone filter: consider your current zone and directly connected neighboring zones, then choose the closest eligible flight master by straight-line map distance.
-- Removed the walking-mesh data and asynchronous search. Departure selection no longer depends on finding nearby walkable terrain.
-
-## 0.5.0
-
-- Chooses the departure flight master by estimated ground travel over a bundled terrain graph, including passages between zones, instead of straight-line map distance. Unknown departure points remain eligible.
-- Shows when a ground route is still being calculated or unavailable, without substituting a shortcut through mountains. An open flight-master interaction takes priority because you are already there.
-
-## 0.4.1
-
-- Added an addon options panel with a per-character **Show destination tooltips** checkbox, enabled by default. Turning it off keeps the bottom details and route lines visible. Open the panel from WoW's addon settings or `/pf options`.
-
-## 0.4.0
-
-- Uses the native square flight-master parchment maps, with flight points, routes, and the player arrow projected onto their matching taxi-map coordinates.
-- Native-style gray known flight points, a green departure, gold hovered or queued destinations, and gray intermediate route markers. Unknown destinations remain red and unselectable.
-- Hover details now appear in both a compact native tooltip and the bottom panel. The tooltip shows the destination, fare, and flight time; fares away from the NPC are labeled estimates.
 
 ## 0.3.6
 

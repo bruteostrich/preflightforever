@@ -24,17 +24,6 @@ local function positive(value)
     return value and value > 0 and value or nil
 end
 
--- WoW's root coordinate space is not necessarily physical pixels (ElvUI
--- also compensates for this). This is root units per physical screen pixel.
-local function pixelUnit()
-    local _, physicalHeight = call(GetPhysicalScreenSize)
-    physicalHeight = positive(physicalHeight)
-    local rootHeight = UIParent and positive(call(UIParent.GetHeight, UIParent))
-    local rootScale = UIParent and positive(call(UIParent.GetEffectiveScale, UIParent))
-    if physicalHeight and rootHeight and rootScale then return rootHeight * rootScale / physicalHeight end
-    return 1
-end
-
 local function shape()
     local value = call(GetMinimapShape)
     return type(value) == "string" and value or "ROUND"
@@ -55,20 +44,19 @@ local function rounded(mapShape, x, y)
     return true
 end
 
+-- Like other minimap buttons (LibDBIcon), the button inherits the minimap's
+-- scale, so it matches its neighbors at any resolution, UI scale or ElvUI
+-- minimap size. Offsets are therefore in the minimap's own coordinates.
 local function place()
     if not button or not Minimap or type(ns.db) ~= "table" then return false end
-    local mapScale = positive(call(Minimap.GetEffectiveScale, Minimap))
     local width = positive(call(Minimap.GetWidth, Minimap))
     local height = positive(call(Minimap.GetHeight, Minimap))
-    if not mapScale or not width or not height then return false end
-    local unit = pixelUnit()
-    button:SetScale(unit / mapScale)
+    if not width or not height then return false end
     local angle = number(ns.db.minimapAngle)
     angle = angle and angle % 360 or 225
     ns.db.minimapAngle = angle
     local dx, dy = math.cos(math.rad(angle)), math.sin(math.rad(angle))
-    -- Offsets belong to the button's coordinate space, which is now pixels.
-    local rx, ry = width * mapScale / unit / 2 + 4, height * mapScale / unit / 2 + 4
+    local rx, ry = width / 2 + 4, height / 2 + 4
     local radius
     if rounded(shape(), dx, dy) then
         radius = 1 / math.sqrt((dx / rx) ^ 2 + (dy / ry) ^ 2)
@@ -97,8 +85,9 @@ local function angleFromCursor()
     cx, cy, px, py = number(cx), number(cy), number(px), number(py)
     local mapScale = positive(call(Minimap.GetEffectiveScale, Minimap))
     if not cx or not cy or not px or not py or not mapScale then return end
-    local ratio = mapScale / pixelUnit()
-    local dx, dy = px - cx * ratio, py - cy * ratio
+    -- GetCursorPosition reports base UI units (effective scale 1), not
+    -- physical pixels; dividing by the minimap's scale gives its coordinates.
+    local dx, dy = px / mapScale - cx, py / mapScale - cy
     if dx == 0 and dy == 0 then return end
     -- atan2 is available in WoW's Lua; retain a portable fallback for tests.
     local radians

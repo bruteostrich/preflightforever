@@ -682,7 +682,9 @@ function UI.Render(preview, origin, distance, reason)
     end
     mapTitle:SetText(string.upper(preview.mapName or "Flight planner"))
     local departureInfo = preview.departureInfo
-    local distanceLabel = departureInfo and departureInfo.mode == "zone-distance" and " yd (map distance)" or " yd"
+    local mode = departureInfo and departureInfo.mode
+    local distanceLabel = (mode == "zone-distance" and " yd (map distance)")
+        or (mode == "continent-distance" and " yd (map distance, outside connected zones)") or " yd"
     originText:SetText(origin and ((departureInfo and departureInfo.mode == "at-flight-master" and "At: " or "Closest: ")
         .. origin.name .. originNote(origin)
         .. (distance and distance > 0 and ("  ~" .. math.floor(distance + 0.5) .. distanceLabel) or ""))

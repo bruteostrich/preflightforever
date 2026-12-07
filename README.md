@@ -2,7 +2,7 @@
 
 A standalone flight planner for **World of Warcraft: Forever 1.60.1** (interface **16001**).
 
-Click the minimap or floating gryphon button (a wind rider for Horde) anywhere outdoors to see the native flight-master parchment map and your closest faction-compatible flight point, which is where your flight leaves from. Hover a known destination for route arrows, a compact tooltip, and details at the bottom of the planner; click its pin or name to queue a flight. When you visit the selected flight master and open its taxi map, Preflight Forever checks the live destination, route, and fare, then starts the flight. A single, unambiguous flight-service gossip option is selected automatically when automatic departure is enabled.
+Click the minimap or floating gryphon button (a wind rider for Horde) anywhere outdoors to see the native flight-master parchment map and your departure: the closest faction-compatible flight point in your zone or a directly connected one. Hover a known destination for route arrows, a compact tooltip, and details at the bottom of the planner; click its pin or name to queue a flight. When you visit the selected flight master and open its taxi map, Preflight Forever checks the live destination, route, and fare, then starts the flight. A single, unambiguous flight-service gossip option is selected automatically when automatic departure is enabled.
 
 ## Install
 
@@ -21,7 +21,7 @@ Bundled flight-route data matches client build **1.60.1.71091**. After upgrading
 - **Left-click** the minimap button to open or close the planner, **right-click** it to open addon settings, and **drag** it around the minimap's edge. Both buttons are shown by default; addon settings can hide either one. `/pf` always opens the planner even with both buttons hidden.
 - During a flight taken from a flight master's map, the floating button counts down the time left, using your own recorded time for that route or the bundled InFlight estimate. There's no countdown when neither exists, or after a `/reload` mid-flight.
 - The top of the map names the closest flight point in **your current zone or a directly connected neighboring zone**, ranked by straight-line map distance. It counts flight points you haven't discovered yet and marks them "(undiscovered)": talking to that flight master discovers it, so you can fly out on the same visit. This is the flight-point location name, not necessarily the NPC's personal name.
-- Departure selection is immediate and does not require walking-terrain data. It does not extend the search through multiple neighboring zones. Opening a real flight master's map identifies that master as your departure immediately.
+- Departure selection is immediate and does not require walking-terrain data. It does not extend the search through multiple neighboring zones. If no flight master is in your zone or a connected one (for example on an island), or your zone is unknown, the closest flight point on the continent is used instead and labeled "outside connected zones". Opening a real flight master's map identifies that master as your departure immediately.
 - Only verified known destinations appear in the list. Unknown and unverified points stay on the map in **red** and cannot be selected; hover them to see their status in the bottom panel.
 - Hover a map pin or destination row for a native-style tooltip with its name, fare, and flight time. The bottom panel also shows its status, route, and timing source. Bundled flight connections provide an estimated route before visiting a flight master. A current recorded native route takes priority afterward.
 - To hide destination tooltips, open **Options → AddOns → Preflight Forever** (or `/pf options`) and uncheck **Show destination tooltips**. This setting is saved per character and applies immediately; bottom details and route lines remain visible.
@@ -53,7 +53,7 @@ Open **Options → AddOns → Preflight Forever**, click the planner's **Setting
 | --- | --- |
 | **Addon UI scale** | 75–200%, applying to the planner and floating button; 100% uses a consistent physical on-screen size. |
 | **Text size** | 100–150%, enlarging planner text independently of the window's layout size. Rows and footer space adjust with it. |
-| **Show floating button** / **Show minimap button** | Choose either launcher or both. The minimap button stays approximately 32 physical pixels across game and ElvUI scales. |
+| **Show floating button** / **Show minimap button** | Choose either launcher or both. The minimap button follows your minimap's size and scale, like other minimap buttons. |
 | **Reset layout** | Restore default size, scale, text size, launcher visibility, and positions. Queued flights, discoveries, recorded timings, tooltip preference, and automatic-departure preference are preserved. |
 
 Resizing allocates space to the map and scrollable destination list while retaining your text-size preference. Pins and routes scale with the map. The planner refits after resolution or UI-scale changes. If the screen cannot hold even the minimum layout at your requested scale, settings show the temporary screen-fit limit; the requested scale stays saved and is restored when space permits.

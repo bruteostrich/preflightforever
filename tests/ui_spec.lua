@@ -1257,6 +1257,10 @@ test("zone selection labels map distance and explains unavailable departures", f
     h.ns.distance = 2100
     h:render()
     assert(h:hasText("Closest: Origin  ~2100 yd (map distance)"))
+    h.ns.preview.departureInfo = { mode = "continent-distance", zoneMapID = 1418,
+        reason = "No flight master in your current or directly connected zones." }
+    h:render()
+    assert(h:hasText("Closest: Origin  ~2100 yd (map distance, outside connected zones)"))
     h.ns.origin = nil
     h.ns.preview.departureInfo = { mode = "unavailable", reason = "Your current zone is unavailable." }
     h:render()

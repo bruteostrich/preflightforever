@@ -124,13 +124,13 @@ test("undiscovered departure points are still eligible", function()
     equal(chosen.id, 90001)
 end)
 
-test("missing current-zone information produces an explanation instead of a global guess", function()
-    local p = preview({ point(90001, 1428, 1, 0) })
+test("missing current-zone information falls back to the closest point on the continent", function()
+    local p = preview({ point(90001, 1428, 1, 0), point(90002, 1428, 5, 0) })
     p.player.zoneMapID = nil
     local chosen, distance, info = Zones.FindNearest(p)
-    equal(chosen, nil)
-    equal(distance, nil)
-    equal(info.mode, "unavailable")
+    equal(chosen.id, 90001)
+    equal(distance, 1)
+    equal(info.mode, "continent-distance")
     assert(type(info.reason) == "string" and info.reason ~= "")
 end)
 
@@ -147,12 +147,13 @@ test("explicit native zones remain usable before their IDs enter the static zone
     equal(info.mode, "zone-distance")
     equal(info.zoneMapID, 99991)
 
-    -- A raw map ID does not establish that the map is an outdoor zone.
+    -- A raw map ID does not establish that the map is an outdoor zone, so
+    -- the zone rule does not apply and the continent fallback is used.
     p.player.zoneMapID, p.player.mapID = nil, 99991
     chosen, distance, info = Zones.FindNearest(p)
-    equal(chosen, nil)
-    equal(distance, nil)
-    equal(info.mode, "unavailable")
+    equal(chosen.id, 90001)
+    equal(distance, 5)
+    equal(info.mode, "continent-distance")
     assert(type(info.reason) == "string" and info.reason ~= "")
 end)
 
@@ -163,11 +164,33 @@ test("an explicit unlisted node zone overrides its static taxi-ID zone", functio
     equal(chosen.id, 90002)
 end)
 
-test("no candidate in the allowed zones does not fall back to a disconnected point", function()
+test("no candidate in the allowed zones falls back to the closest point on the continent", function()
     local chosen, distance, info = Zones.FindNearest(preview({ point(90001, 1428, 1, 0) }))
+    equal(chosen.id, 90001)
+    equal(distance, 1)
+    equal(info.mode, "continent-distance")
+    equal(info.zoneMapID, 1418)
+    assert(type(info.reason) == "string" and info.reason ~= "")
+end)
+
+test("the fallback still applies faction and instance rules and can find nothing", function()
+    local enemy = point(90001, 1428, 1, 0, 1)
+    local otherInstance = point(90002, 1428, 2, 0)
+    otherInstance.instanceID = 1
+    local chosen, distance, info = Zones.FindNearest(preview({ enemy, otherInstance }))
     equal(chosen, nil)
     equal(distance, nil)
-    assert(type(info.reason) == "string" and info.reason ~= "")
+    equal(info.mode, "unavailable")
+    chosen, distance, info = Zones.FindNearest(preview({}))
+    equal(chosen, nil)
+    equal(info.mode, "unavailable")
+end)
+
+test("Elwynn Forest connects directly to Duskwood", function()
+    assert(Zones.IsConnected(1429, 1431))
+    assert(Zones.IsConnected(1431, 1429))
+    local chosen = Zones.FindNearest(preview({ point(90001, 1431, 3, 4), point(90002, 1436, 30, 40) }, 1429))
+    equal(chosen.id, 90001)
 end)
 
 test("equal distances choose a stable node ID and malformed positions are ignored", function()

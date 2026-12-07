@@ -31,6 +31,7 @@ local connections = {
     { 1446, 1449 }, -- Tanaris <-> Ungoro Crater
     { 1449, 1451 }, -- Ungoro Crater <-> Silithus
     { 1429, 1436 }, -- Elwynn Forest <-> Westfall
+    { 1429, 1431 }, -- Elwynn Forest <-> Duskwood (local addition: the road south from Elwynn)
     { 1429, 1433 }, -- Elwynn Forest <-> Redridge Mountains
     { 1431, 1436 }, -- Duskwood <-> Westfall
     { 1431, 1433 }, -- Duskwood <-> Redridge Mountains
@@ -189,12 +190,24 @@ function Zones.IsConnected(fromZone, toZone)
     return type(requirement) == "number" and questComplete(requirement) or false
 end
 
+-- When the zone rule cannot name a departure (an unknown zone, or no flight
+-- master in it or its neighbors, as on Zephras Isle), use the closest
+-- eligible point on the continent rather than leaving nothing to plan from.
+local function continentFallback(preview, player, info)
+    local nodes = type(preview) == "table" and type(preview.nodes) == "table" and preview.nodes or {}
+    local node, distance = ns.Model.FindNearest(nodes, player, type(preview) == "table" and preview.faction or nil)
+    if node then
+        return node, distance, { mode = "continent-distance", zoneMapID = info.zoneMapID, reason = info.reason }
+    end
+    return nil, nil, info
+end
+
 function Zones.FindNearest(preview)
     local player = type(preview) == "table" and preview.player
     local zoneMapID = type(player) == "table"
         and (identifier(player.zoneMapID) and player.zoneMapID or Zones.NormalizeMap(player.mapID))
     if not zoneMapID then
-        return nil, nil, { mode = "unavailable", reason = "Your current zone is unavailable." }
+        return continentFallback(preview, player, { mode = "unavailable", reason = "Your current zone is unavailable." })
     end
 
     local candidates = {}
@@ -216,10 +229,10 @@ function Zones.FindNearest(preview)
     if node then
         return node, distance, { mode = "zone-distance", zoneMapID = zoneMapID }
     end
-    return nil, nil, {
+    return continentFallback(preview, player, {
         mode = "unavailable", zoneMapID = zoneMapID,
         reason = "No flight master in your current or directly connected zones.",
-    }
+    })
 end
 
 --[[

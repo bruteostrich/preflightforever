@@ -89,15 +89,17 @@ local function harness(options)
     h.ns = ns
     assert(loadfile("Minimap.lua"))("PreflightForever", ns)
     h.launcher = ns.Minimap
-    function h:screenSize()
-        local basePerPixel = self.root:GetHeight() * self.root:GetEffectiveScale() / self.physicalHeight
-        return self.button.width * self.button:GetEffectiveScale() / basePerPixel
+    -- Like other minimap buttons, ours must share the minimap's scale.
+    function h:matchesMinimapScale()
+        near(self.button:GetEffectiveScale(), self.map:GetEffectiveScale())
+        near(self.button.width, 32)
     end
+    -- GetCursorPosition reports base UI units (effective scale 1), which is
+    -- what LibDBIcon divides by Minimap:GetEffectiveScale().
     function h:cursorAtAngle(degrees)
-        local basePerPixel = self.root:GetHeight() * self.root:GetEffectiveScale() / self.physicalHeight
-        local scale = self.map:GetEffectiveScale() / basePerPixel
-        self.cursorX = self.map.centerX * scale + math.cos(math.rad(degrees)) * 200
-        self.cursorY = self.map.centerY * scale + math.sin(math.rad(degrees)) * 200
+        local scale = self.map:GetEffectiveScale()
+        self.cursorX = (self.map.centerX + math.cos(math.rad(degrees)) * 100) * scale
+        self.cursorY = (self.map.centerY + math.sin(math.rad(degrees)) * 100) * scale
     end
     function h:click(mouse)
         self.button.scripts.OnMouseDown(self.button)
@@ -115,20 +117,20 @@ test("minimap launcher is visible by default and initialization is idempotent", 
     assert(h.launcher.Init())
     equal(#h.frames, count)
     equal(h.button, original)
-    near(h:screenSize(), 32)
+    h:matchesMinimapScale()
 end)
 
-test("icon stays 32 physical pixels with WoW and ElvUI scale combinations", function()
+test("icon follows the minimap's scale with WoW and ElvUI scale combinations", function()
     for _, rootScale in ipairs({ 0.5, 0.71111111111111, 1, 1.25 }) do
         for _, mapScale in ipairs({ 0.8, 1, 1.4 }) do
             local h = harness({ rootScale = rootScale, mapScale = mapScale })
             h.launcher.Init()
-            near(h:screenSize(), 32)
+            h:matchesMinimapScale()
             near(h.root.scale, rootScale)
             near(h.map.scale, mapScale)
             h.ns.db.uiScale = 2
             h.launcher.ApplySettings()
-            near(h:screenSize(), 32)
+            h:matchesMinimapScale()
         end
     end
 end)
@@ -181,7 +183,7 @@ test("left click opens planner and right click opens options", function()
     equal(h.opened, 1)
 end)
 
-test("drag converts physical cursor coordinates correctly and cannot click", function()
+test("drag converts base-unit cursor coordinates correctly and cannot click", function()
     local h = harness({ rootScale = 0.6, mapScale = 1.2 })
     h.launcher.Init()
     h:cursorAtAngle(90)
@@ -217,12 +219,12 @@ test("display and minimap changes reapply size and placement", function()
     h.root:SetSize(1365.333333333333 / 0.5, 768 / 0.5)
     h.map:SetSize(240, 240)
     h.button.scripts.OnUpdate(h.button, 0.5)
-    near(h:screenSize(), 32)
-    near(h.button.point[4], 116.5)
+    h:matchesMinimapScale()
+    near(h.button.point[4], 124)
     local eventFrame = h.frames[#h.frames]
     assert(eventFrame.events.UI_SCALE_CHANGED and eventFrame.events.DISPLAY_SIZE_CHANGED)
     eventFrame.scripts.OnEvent(eventFrame, "UI_SCALE_CHANGED")
-    near(h:screenSize(), 32)
+    h:matchesMinimapScale()
 end)
 
 test("only the minimap's own tooltip is hidden on leaving or hiding", function()
@@ -257,7 +259,7 @@ test("malformed angles and unavailable optional APIs have safe defaults", functi
     GetPhysicalScreenSize = nil
     h.launcher.Init()
     equal(h.ns.db.minimapAngle, 225)
-    near(h.button:GetEffectiveScale(), 1)
+    h:matchesMinimapScale()
     h.ns.db.minimapAngle = -90
     h.launcher.ApplySettings()
     equal(h.ns.db.minimapAngle, 270)
