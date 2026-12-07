@@ -2,7 +2,7 @@
 
 A standalone flight planner for **World of Warcraft: Forever 1.60.1** (interface **16001**).
 
-Click the floating gryphon button (a wind rider for Horde) anywhere outdoors to see a continent map and your closest faction-compatible flight point, which is where your flight leaves from. Hover a known destination for route arrows on the map and live details at the bottom of the planner; click its pin or name to queue a flight. When you visit the selected flight master and open its taxi map, Preflight Forever checks the live destination, route, and fare, then starts the flight. A single, unambiguous flight-service gossip option is selected automatically when automatic departure is enabled.
+Click the minimap or floating gryphon button (a wind rider for Horde) anywhere outdoors to see the native flight-master parchment map and your closest faction-compatible flight point, which is where your flight leaves from. Hover a known destination for route arrows, a compact tooltip, and details at the bottom of the planner; click its pin or name to queue a flight. When you visit the selected flight master and open its taxi map, Preflight Forever checks the live destination, route, and fare, then starts the flight. A single, unambiguous flight-service gossip option is selected automatically when automatic departure is enabled.
 
 ## Install
 
@@ -13,35 +13,56 @@ Install with the CurseForge app, or manually:
 3. Check that the resulting path is `_forever_/Interface/AddOns/PreflightForever/PreflightForever.toc` (no extra nested `PreflightForever` directory).
 4. Start WoW and enable **Preflight Forever** in AddOns.
 
-Bundled route data matches client build **1.60.1.71091**. Fully restart the game after upgrading so the updated addon load order takes effect. Your saved character settings and learned flight points remain intact; an old queue containing an unconfirmed point is cleared.
+Bundled flight-route data matches client build **1.60.1.71091**. After upgrading, type `/reload` to load the updated files. If the update is not detected, restart the game. Your saved character settings and learned flight points remain intact; an old queue containing an unconfirmed point is cleared.
 
 ## Use
 
 - **Left-click** the floating button to open or close the planner; **drag** it to move it.
-- During a flight taken from a flight master's map, the button counts down the time left, using your own recorded time for that route or the bundled InFlight estimate. There's no countdown when neither exists, or after a `/reload` mid-flight.
-- The top of the map names the closest flight point and its approximate straight-line distance. It counts flight points you haven't discovered yet and marks them "(undiscovered)": talking to that flight master discovers it, so you can fly out on the same visit. This is the flight-point location name, not necessarily the NPC's personal name.
+- **Left-click** the minimap button to open or close the planner, **right-click** it to open addon settings, and **drag** it around the minimap's edge. Both buttons are shown by default; addon settings can hide either one. `/pf` always opens the planner even with both buttons hidden.
+- During a flight taken from a flight master's map, the floating button counts down the time left, using your own recorded time for that route or the bundled InFlight estimate. There's no countdown when neither exists, or after a `/reload` mid-flight.
+- The top of the map names the closest flight point in **your current zone or a directly connected neighboring zone**, ranked by straight-line map distance. It counts flight points you haven't discovered yet and marks them "(undiscovered)": talking to that flight master discovers it, so you can fly out on the same visit. This is the flight-point location name, not necessarily the NPC's personal name.
+- Departure selection is immediate and does not require walking-terrain data. It does not extend the search through multiple neighboring zones. Opening a real flight master's map identifies that master as your departure immediately.
 - Only verified known destinations appear in the list. Unknown and unverified points stay on the map in **red** and cannot be selected; hover them to see their status in the bottom panel.
-- Hover a map pin or destination row to update the bottom panel with its name, status, route, and estimated flight time. Route arrows stay visible on the map without a destination tooltip covering them. Bundled flight connections provide an estimated route before visiting a flight master. A current recorded native route takes priority afterward.
+- Hover a map pin or destination row for a native-style tooltip with its name, fare, and flight time. The bottom panel also shows its status, route, and timing source. Bundled flight connections provide an estimated route before visiting a flight master. A current recorded native route takes priority afterward.
+- To hide destination tooltips, open **Options → AddOns → Preflight Forever** (or `/pf options`) and uncheck **Show destination tooltips**. This setting is saved per character and applies immediately; bottom details and route lines remain visible.
 - Hover details and arrows clear when you leave the point, close the planner, or filter out the hovered destination. The floating button retains its help tooltip.
 - Click a known pin or destination row to queue a single destination. Selecting another replaces it. The queue banner shows both the chosen departure and destination.
 - Visit the **queued departure flight master**. Opening another flight master's map keeps the queue intact.
 - Automatic departure is **on by default** and pays the ordinary in-game flight fare. Uncheck **Auto-depart on arrival** for a **Depart now** button instead.
 - Hold **Shift while opening the NPC's taxi map** to skip automatic departure for that interaction. If the NPC has a gossip menu, holding Shift also skips its automatic flight-service selection.
 - **Right-click** the floating button, click **Clear queue**, or type `/pf clear` to cancel.
-- Drag the planner's title bar to move it. **Escape** closes it.
+- Drag the planner's title bar to move it, or its bottom-right resize handle to change the layout size. **Escape** closes it.
 
 | Command | Action |
 | --- | --- |
 | `/preflight` or `/pf` | Toggle the planner |
+| `/pf options` | Open addon settings |
 | `/pf clear` | Clear the queued destination |
 | `/pf auto` | Toggle automatic departure |
-| `/pf reset` | Restore both frame positions |
+| `/pf reset` | Reset layout, scales, button visibility, and positions |
 | `/pf status` | Print the queued route |
 | `/pf debug` | Print map, discovery, and native route-comparison diagnostics |
 
+## Display size and ElvUI
+
+The default planner is **900×740 physical screen pixels at 100% addon scale**. Preflight's own scale is independent of WoW's or ElvUI's UI scale: changing those settings does not make the planner unexpectedly tiny, and changing Preflight's scale does not alter their settings or any CVars.
+
+Open **Options → AddOns → Preflight Forever**, click the planner's **Settings** button, right-click its minimap button, or use `/pf options`.
+
+| Setting | Behavior |
+| --- | --- |
+| **Addon UI scale** | 75–200%, applying to the planner and floating button; 100% uses a consistent physical on-screen size. |
+| **Text size** | 100–150%, enlarging planner text independently of the window's layout size. Rows and footer space adjust with it. |
+| **Show floating button** / **Show minimap button** | Choose either launcher or both. The minimap button stays approximately 32 physical pixels across game and ElvUI scales. |
+| **Reset layout** | Restore default size, scale, text size, launcher visibility, and positions. Queued flights, discoveries, recorded timings, tooltip preference, and automatic-departure preference are preserved. |
+
+Resizing allocates space to the map and scrollable destination list while retaining your text-size preference. Pins and routes scale with the map. The planner refits after resolution or UI-scale changes. If the screen cannot hold even the minimum layout at your requested scale, settings show the temporary screen-fit limit; the requested scale stays saved and is restored when space permits.
+
+The native hover tooltip remains controlled by the game's normal tooltip settings and any ElvUI tooltip customization. Preflight's scale and text-size controls do not resize the shared game tooltip or WoW's settings window. Display preferences are saved separately for each character.
+
 ## What the preview can know
 
-The preview uses the client's remote API for flight-point locations. Forever can incorrectly report every point as discovered, so its discovery flags alone no longer unlock destinations. **Gold** marks the closest flight point (your departure) and the selected destination, **green** marks verified known destinations, and **red** marks unknown or unverified points. Unverified does not mean the character has never discovered the point; it means Preflight Forever lacks reliable evidence.
+The preview uses the client's remote API for flight-point locations. Forever can incorrectly report every point as discovered, so its discovery flags alone no longer unlock destinations. **Green** marks your departure, **gray** marks verified known destinations, **gold** marks a hovered or queued destination, and **red** marks unknown or unverified points. Intermediate stops on the hovered route use gray native markers; these markers do not unlock an unknown destination. Unverified does not mean the character has never discovered the point; it means Preflight Forever lacks reliable evidence.
 
 When you open a flight master's normal map, its actual node states correct both false positives and false negatives in the remote data. These positive and negative corrections persist per character and take precedence over later remote flags. A subsequent flight-master visit can change them again. Nodes omitted from a snapshot are left unchanged. Saved observations from older versions are preserved on upgrade.
 
@@ -53,7 +74,11 @@ Recorded routes are tied to the known flight points and client build present whe
 
 Travel times start with **882 bundled normal-speed timings** from [InFlight's compatible Classic Era + Forever database](https://github.com/LudiusMaximus/InFlight/blob/4b2b3baed78b13c129405330e5abbdc0c0d6b8fd/Defaults.lua). The bottom panel identifies database estimates, complete route-leg estimates, or your recorded flight time. Preflight Forever measures both manually selected and queued flights, and prefers your completed route's timing thereafter. It normalizes the Frequent Flier perk so estimates adjust when your flight speed changes. Times remain estimates; unknown timings are shown as not recorded rather than made up. Flights interrupted by a reload, world transition, early landing, unknown state, or speed change are not recorded. The bundled data's MIT license and attribution are included in `THIRD_PARTY_NOTICES.txt` in the addon folder.
 
-The planner is a separate window using Blizzard's map art and clickable flight pins. It does not reopen or modify Blizzard's live taxi window remotely. Locations or maps that the client cannot expose cannot be planned; try outdoors or visit a flight master to populate the character's cache. The closest point uses world-space distance on your current continent, so terrain, caves, and walking paths can make another master easier to reach.
+Fares shown away from the NPC are estimates from the bundled base cost of each route leg. Reputation discounts or server adjustments may change the actual price. While the matching flight master's map is open, its live fare takes priority. If a complete ordinary fare is unavailable, the tooltip says to check at the flight master.
+
+The planner is a separate window using Blizzard's native square taxi parchment for Kalimdor and Eastern Kingdoms. Pins, routes, and the player arrow are projected into the matching taxi-map coordinates; saved world-map coordinates remain unchanged. It does not reopen or modify Blizzard's live taxi window remotely. Locations or maps that the client cannot expose cannot be planned; try outdoors or visit a flight master to populate the character's cache.
+
+The zone filter uses direct land connections from Mapzeroth's Forever data. For example, Badlands can consider flight masters in Badlands, Searing Gorge, Loch Modan and Riverglades, but not Burning Steppes. After filtering, it compares map distance, not walking distance or travel time. The keyed Loch Modan–Searing Gorge gate is only counted when its unlock quest is confirmed complete. Missing zone information is reported rather than silently searching the entire continent. Attribution is included in `THIRD_PARTY_NOTICES.txt`; no separate addon is required.
 
 Preflight Forever validates the current source, destination ID, reachability, slot, ordinary fare, available money, and travel state immediately before departure. Special-currency flights and map-transition nodes require manual selection. It never uses a saved taxi slot. Queues remain pending if the client blocks departure or flight is not confirmed, and are cleared only when the client reports that you are on a taxi. Character settings and queues persist on logout or `/reload` through `PreflightDB`.
 

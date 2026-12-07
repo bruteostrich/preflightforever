@@ -1,0 +1,53 @@
+{
+  "source": "Mapzeroth",
+  "repository": "https://github.com/tr0tsky0/Mapzeroth",
+  "commit": "4fbc0e807ce73d623c5e761e28a36c20d426d5b9",
+  "retrieved": "2026-12-06",
+  "license": "MIT",
+  "copyright": "2026 tr0tsky",
+  "output": "ZoneConnections.lua",
+  "transformation": "Collapse duplicate Borders.lua crossings into undirected direct-zone pairs; retain quest 3201 gate; copy taxi ID to native zone map ID metadata; add capital/outdoor entrances from node containers and the Darnassus/Rut'theran transition. Do not copy pathfinding, coordinates, transport edges, or runtime dependencies.",
+  "selection": "Current zone and directly connected neighboring zones only, followed by world-space straight-line distance. Never traverse the zone graph.",
+  "counts": {
+    "borderPairs": 53,
+    "capitalPairs": 6,
+    "taxiNodeZones": 71
+  },
+  "caveats": [
+    "Zone connections are community-maintained Forever data, not a server-provided walkability API.",
+    "This filter does not estimate walking distance or model terrain, mobs, detours, ships or flight connections.",
+    "Source assigns Talrendis Point (taxi 64) to Ashenvale (map 1440), flags a border quirk; live native zone information takes precedence when available."
+  ],
+  "files": [
+    {
+      "path": "Data/Forever/Borders.lua",
+      "blobSha": "cee72a659a74db1ebcceea64405c823c8c32a16f",
+      "url": "https://github.com/tr0tsky0/Mapzeroth/blob/4fbc0e807ce73d623c5e761e28a36c20d426d5b9/Data/Forever/Borders.lua"
+    },
+    {
+      "path": "Data/Forever/Nodes_EasternKingdoms.lua",
+      "blobSha": "198a384d71cb1e6a2c449a76fa264e28bed4b8ed",
+      "url": "https://github.com/tr0tsky0/Mapzeroth/blob/4fbc0e807ce73d623c5e761e28a36c20d426d5b9/Data/Forever/Nodes_EasternKingdoms.lua"
+    },
+    {
+      "path": "Data/Forever/Nodes_Kalimdor.lua",
+      "blobSha": "3c15340e11919cf8d079e334e4c6f443391a7f3a",
+      "url": "https://github.com/tr0tsky0/Mapzeroth/blob/4fbc0e807ce73d623c5e761e28a36c20d426d5b9/Data/Forever/Nodes_Kalimdor.lua"
+    },
+    {
+      "path": "Data/Forever/Edges.lua",
+      "blobSha": "4b4e1f6b855806d75bd4a7329f6a01829f8ecab1",
+      "url": "https://github.com/tr0tsky0/Mapzeroth/blob/4fbc0e807ce73d623c5e761e28a36c20d426d5b9/Data/Forever/Edges.lua"
+    },
+    {
+      "path": "Data/Forever/Nodes_ZephrasIsle.lua",
+      "blobSha": "8711a946cc45625f9b8d6bfbb86249961098f30a",
+      "url": "https://github.com/tr0tsky0/Mapzeroth/blob/4fbc0e807ce73d623c5e761e28a36c20d426d5b9/Data/Forever/Nodes_ZephrasIsle.lua"
+    },
+    {
+      "path": "LICENSE",
+      "blobSha": "8a5f6a172f4a088332cf3db0f32614c9092b0ec5",
+      "url": "https://github.com/tr0tsky0/Mapzeroth/blob/4fbc0e807ce73d623c5e761e28a36c20d426d5b9/LICENSE"
+    }
+  ]
+}

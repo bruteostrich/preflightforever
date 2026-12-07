@@ -774,4 +774,44 @@ test("debug report preserves actual tile and knowledge counts without altering a
     assert(h:said("synchronize known destinations"))
 end)
 
+test("departure uses connected-zone selection instead of an unrestricted nearest point", function()
+    local h = harness()
+    local chosen = h.preview.nodes[2]
+    chosen.learned = false -- Departures need not already be discovered.
+    h.ns.ZoneConnections = { FindNearest = function(preview)
+        equal(preview, h.preview)
+        return chosen, 1800, { mode = "zone-distance", zoneMapID = 1418 }
+    end }
+    h.ns.Refresh()
+    equal(h.ns.origin, chosen)
+    equal(h.ns.distance, 1800)
+    equal(h.preview.departureInfo.mode, "zone-distance")
+    equal(h.ns.db.lastDiagnostics.departure.mode, "zone-distance")
+end)
+
+test("unavailable zone selection preserves a queue without guessing a departure", function()
+    local h = harness()
+    local queue = h:queue()
+    h.ns.ZoneConnections = { FindNearest = function()
+        return nil, nil, { mode = "unavailable", reason = "Your current zone is unavailable." }
+    end }
+    h.ns.Refresh()
+    equal(h.ns.origin, nil)
+    equal(h.ns.distance, nil)
+    equal(h.ns.db.queue, queue)
+    h.ns.Queue(h.preview.nodes[2])
+    equal(h.ns.db.queue, queue)
+    equal(#h.takes, 0)
+end)
+
+test("the current native flight master takes priority over connected-zone selection", function()
+    local h = harness()
+    h.ns.ZoneConnections = { FindNearest = function() error("Already at a flight master") end }
+    h.ns.taxiOpen, h.ns.live = true, h.live
+    h.ns.Refresh()
+    equal(h.ns.origin.id, 10)
+    equal(h.ns.distance, 0)
+    equal(h.preview.departureInfo.mode, "at-flight-master")
+end)
+
 print(string.format("%d controller integration tests passed", passed))

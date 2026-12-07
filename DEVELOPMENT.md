@@ -14,9 +14,25 @@ npm test
 
 Node dependencies are development-only.
 
+The layout checks include a 1920×1080 physical screen with WoW's 768-unit base coordinate space and parent scales of 0.5, approximately 0.711, 1, and 1.25. They verify independent addon scaling, safe screen fitting, persistence, and geometry when text size or window dimensions change. Separate options and minimap tests cover setting callbacks, launcher visibility, scaled cursor dragging, and square ElvUI minimaps. These are mathematical and mocked-widget checks; actual readability, clipping, hit testing, and ElvUI coexistence still require the matrix in [MANUAL_TESTS.md](MANUAL_TESTS.md).
+
+`ZoneConnections.lua` filters departures to the current zone and its direct land neighbors, then uses the existing world-coordinate distance comparison. Source provenance is in `research/zones/manifest.json`. Zone IDs come from the client, with a stable flight-point ID lookup when the client cannot classify a point. The Badlands 18,74 regression excludes Morgan's Vigil and selects Thorium Point at approximately 1,471 yards of map distance.
+
+The retired 0.5.0 terrain approach is retained only in the local `research/ground/retired-0.5.0` archive and is omitted from published source and addon packages. Its terrain data, matching tests and standalone checker are no longer part of the runtime or active validation suite.
+
 ## Layout
 
 The repository root is the addon folder: `PreflightForever.toc`, the Lua files, `README.md`, `LICENSE.txt` and `THIRD_PARTY_NOTICES.txt` ship to players. Development folders and files are excluded by the `ignore` list in `.pkgmeta`; dotfiles and git-ignored paths never ship. A new file at the root ships automatically, so add anything players shouldn't get to `.pkgmeta`.
+
+## Display layout and scaling
+
+`Layout.lua` normalizes per-character display preferences and calculates planner geometry. Its default is 900×740 physical pixels at 100% addon scale. `uiScale` ranges from 0.75 to 2, and `textScale` from 1 to 1.5. Window resizing changes map/list geometry independently of text; enlarged text receives corresponding row and footer space. The desired window dimensions and requested scale remain saved when a temporary smaller display forces a fit.
+
+Do not assume that `GetEffectiveScale()` alone converts frame units to screen pixels. The client can use a 768-unit base height. With `GetPhysicalScreenSize()` available, the planner's local scale is `appliedAddonScale * UIParent:GetHeight() / physicalHeight`; this compensates for root-scale changes made by WoW or ElvUI. The calculation uses the physical screen dimensions for fitting. It never changes `UIParent`, ElvUI settings, or UI-scale CVars. Clients without the physical-size API use a conservative parent-coordinate fallback. A screen-fit cap is exposed through layout diagnostics and the options page rather than silently overwriting the requested slider value.
+
+`Minimap.lua` is dependency-free. It keeps the launcher at approximately 32 physical pixels, compensates for the minimap's effective scale, and converts cursor positions using the same physical/root coordinate relationship. `GetMinimapShape()` selects round, square, or partial-corner placement; the installed ElvUI exposes round/square through that convention. The icon's scale is independent of the planner slider. Left-click opens the planner, right-click opens options, and dragging saves the angle around the minimap edge.
+
+The shared `GameTooltip` remains at normal game/ElvUI tooltip scale. Do not scale or reparent it when applying Preflight's own preferences. WoW's addon settings page likewise remains under the game's normal UI scale. `/pf reset` and **Reset layout** reset display state only: preserve the queue, knowledge, measured durations, tooltip toggle, and automatic-departure toggle.
 
 ## Releasing (CurseForge automatic packaging)
 
@@ -44,3 +60,7 @@ The reproducible importer is `scripts/ImportTaxiData.cjs`, and the source manife
 ## Art
 
 The CurseForge logo source is `art/logo.svg`, with 400×400 and 1024×1024 PNG exports beside it.
+
+`TaxiMap.lua` maps canonical continent IDs to the native square taxi artwork for build 1.60.1.71091: Kalimdor 1414 → 1464 (file 7961420), Eastern Kingdoms 1415 → 1463 (file 8033753). These are client texture references, not bundled images. The module projects world coordinates through the display map, with a static fallback derived from the native map bounds. Canonical saved coordinates remain unchanged.
+
+The six `UiMap*` CSVs and hashes in `research/sources/1.60.1.71091/manifest.json` document the artwork, dimensions, and assignments. Projection was checked against 276 saved native points from 89 actual routes: every coordinate matched at the saved two-decimal precision. This verifies the coordinate conversion on those observations; it does not replace an in-game visual check of texture loading and frame layout.

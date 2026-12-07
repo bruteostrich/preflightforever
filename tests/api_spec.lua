@@ -25,6 +25,7 @@ end
 
 local function reset()
     ForeverDungeonJournalCharacterDB = nil
+    ns.ZoneConnections = nil
     calls = { remote = {}, all = {}, flights = {}, gossip = {} }
     remote = {
         { nodeID = 1, name = "Departure", faction = 2, position = vector(0.15, 0.13), isUndiscovered = false },
@@ -110,6 +111,43 @@ test("preview queries only the continent and projects the zone player", function
     near(preview.player.x, 0.15)
     near(preview.player.y, 0.13)
     equal(#preview.nodes, 3, "Opposite faction is excluded")
+end)
+
+test("preview identifies the player's zone without requiring terrain or height", function()
+    UnitPosition = function() error("Ground height must not be queried") end
+    local preview = assert(A.GetPreview({}))
+    equal(preview.player.mapID, 1421)
+    equal(preview.player.zoneMapID, 1421)
+    near(preview.player.worldX, 150)
+end)
+
+test("submaps resolve to their parent zone", function()
+    local mapInfo, position, world = C_Map.GetMapInfo, C_Map.GetPlayerMapPosition, C_Map.GetWorldPosFromMapPos
+    C_Map.GetBestMapForUnit = function() return 999 end
+    C_Map.GetMapInfo = function(id)
+        if id == 999 then return { mapID = 999, parentMapID = 1421, mapType = 4 } end
+        return mapInfo(id)
+    end
+    C_Map.GetPlayerMapPosition = function(id) return position(id == 999 and 1421 or id) end
+    C_Map.GetWorldPosFromMapPos = function(id, pos) return world(id == 999 and 1421 or id, pos) end
+    local preview = assert(A.GetPreview({}))
+    equal(preview.player.mapID, 999)
+    equal(preview.player.zoneMapID, 1421)
+end)
+
+test("flight point zone IDs use native position lookup with stable ID fallback", function()
+    ns.ZoneConnections = {
+        GetNodeZone = function(id) return id == 1 and 1453 or nil end,
+        NormalizeMap = function(id) return (id == 1424 or id == 1453) and id or nil end,
+    }
+    C_Map.GetMapInfoAtPosition = function() return { mapID = 1424 } end
+    local preview = assert(A.GetPreview({}))
+    equal(find(preview.nodes, 1).zoneMapID, 1424)
+    equal(find(preview.nodes, 2).zoneMapID, 1424)
+    C_Map.GetMapInfoAtPosition = function() return secret end
+    preview = assert(A.GetPreview({}))
+    equal(find(preview.nodes, 1).zoneMapID, 1453)
+    equal(find(preview.nodes, 2).zoneMapID, nil)
 end)
 
 test("remote positives remain unverified without a character-specific proof", function()

@@ -2,7 +2,7 @@ local addonName, ns = ...
 local M, A = ns.Model, ns.API
 local events = CreateFrame("Frame")
 ns.events = events
-ns.version = "0.3.6"
+ns.version = "0.6.0"
 local session = 0
 
 function ns.Print(message)
@@ -13,9 +13,26 @@ function ns.Refresh()
     if not ns.db then return end
     local preview, reason = A.GetPreview(ns.db)
     ns.preview = preview
-    ns.origin, ns.distance = nil, nil
+    ns.origin, ns.distance, ns.departureInfo = nil, nil, nil
     if preview then
-        ns.origin, ns.distance = M.FindNearest(preview.nodes, preview.player, preview.faction)
+        -- An open native interaction identifies the master we're already at.
+        if ns.taxiOpen and ns.live and ns.live.mapID == preview.mapID then
+            for _, node in ipairs(preview.nodes) do
+                if node.id == ns.live.sourceID then
+                    ns.origin, ns.distance = node, 0
+                    ns.departureInfo = { mode = "at-flight-master" }
+                    break
+                end
+            end
+        end
+        if not ns.origin then
+            if ns.ZoneConnections then
+                ns.origin, ns.distance, ns.departureInfo = ns.ZoneConnections.FindNearest(preview)
+            else
+                ns.origin, ns.distance = M.FindNearest(preview.nodes, preview.player, preview.faction)
+            end
+        end
+        preview.departureInfo = ns.departureInfo
     end
     ns.UI.Render(preview, ns.origin, ns.distance, reason)
     local known, total = 0, 0
@@ -27,7 +44,8 @@ function ns.Refresh()
     ns.db.lastDiagnostics = { version = ns.version, mapID = preview and preview.mapID,
         known = known, total = total, needsFlightSync = preview and preview.needsFlightSync,
         unverified = preview and preview.unverifiedCount, remoteKnown = preview and preview.remoteKnownCount,
-        art = ns.UI.GetMapDiagnostics and ns.UI.GetMapDiagnostics() or nil, reason = reason }
+        art = ns.UI.GetMapDiagnostics and ns.UI.GetMapDiagnostics() or nil, reason = reason,
+        departure = ns.departureInfo }
 end
 
 local function recordTaxiSnapshot(live)
@@ -147,6 +165,7 @@ local function onEvent(_, event, arg)
         M.InitializeKnowledge(ns.db)
         ns.db.version = 4
         if type(ns.db.autoDepart) ~= "boolean" then ns.db.autoDepart = true end
+        if type(ns.db.showDestinationTooltips) ~= "boolean" then ns.db.showDestinationTooltips = true end
         local savedQueue = ns.db.queue
         ns.db.queue = nil
         -- The departure may still be undiscovered; the destination must be known.
@@ -156,6 +175,8 @@ local function onEvent(_, event, arg)
         end
         if ns.Tracker then ns.Tracker.Init(ns.db) end
         ns.UI.Init()
+        if ns.Options then ns.Options.Init() end
+        if ns.Minimap then ns.Minimap.Init() end
         events:UnregisterEvent("ADDON_LOADED")
     elseif not ns.db then
         return
@@ -205,8 +226,10 @@ SlashCmdList.PREFLIGHT = function(message)
     local command = (message or ""):lower():match("^%s*(.-)%s*$")
     if command == "clear" then
         ns.Cancel()
+    elseif command == "options" then
+        if ns.Options then ns.Options.Open() end
     elseif command == "reset" then
-        ns.UI.ResetPosition()
+        if ns.UI.ResetLayout then ns.UI.ResetLayout() else ns.UI.ResetPosition() end
     elseif command == "auto" then
         ns.db.autoDepart = not ns.db.autoDepart
         ns.Print("Automatic departure " .. (ns.db.autoDepart and "enabled." or "disabled. Click Depart now when ready."))
@@ -223,6 +246,10 @@ SlashCmdList.PREFLIGHT = function(message)
             .. "; tiles " .. tostring(art.textureCount or 0) .. "/" .. tostring(art.expectedTextures or 0) .. ".")
         ns.Print("Remote reports " .. tostring(report.remoteKnown or 0) .. " known; "
             .. tostring(report.unverified or 0) .. " points still need verification.")
+        if report.departure then
+            ns.Print("Departure: " .. tostring(report.departure.mode or "unavailable")
+                .. (report.departure.reason and ("; " .. report.departure.reason) or ""))
+        end
         local audit = ns.db.lastRouteAudit
         if type(audit) == "table" then
             ns.Print("Last native route check at #" .. tostring(audit.sourceID) .. ": "
@@ -237,6 +264,6 @@ SlashCmdList.PREFLIGHT = function(message)
     elseif command == "" then
         ns.Toggle()
     else
-        ns.Print("/pf opens the map; /pf clear cancels; /pf auto toggles automatic departure; /pf reset resets frame positions; /pf status shows the queue; /pf debug shows map diagnostics.")
+        ns.Print("/pf opens the map; /pf options opens addon settings; /pf clear cancels; /pf auto toggles automatic departure; /pf reset resets layout and launchers; /pf status shows the queue; /pf debug shows map diagnostics.")
     end
 end

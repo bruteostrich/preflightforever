@@ -1,3 +1,13 @@
+Preflight Forever bundled zone connections
+
+Direct land-zone connections and flight-point zone IDs are derived from
+Mapzeroth's Forever data, under the MIT License.
+Copyright (c) 2026 tr0tsky.
+https://github.com/tr0tsky0/Mapzeroth/tree/4fbc0e807ce73d623c5e761e28a36c20d426d5b9/Data/Forever
+The complete MIT notice is included in ZoneConnections.lua. Source file
+hashes and the extraction details are in research/zones/manifest.json.
+The LibQuestDB terrain mesh bundled in version 0.5.0 is no longer shipped.
+
 Preflight Forever bundled flight connections
 
 Source: Blizzard WoW Forever client tables, build 1.60.1.71091.
@@ -24,6 +34,22 @@ flight compilation from Polestar (https://github.com/fitzforge/polestar),
 Nav/TravelData.lua blob 09a91e426f4cecd0eb70c13cd41591769f2ff70a.
 That dataset is replaced by the current-build import above; no Polestar data
 or code is included in this release.
+
+Native flight-map artwork and projection metadata
+
+Native taxi parchment and flight-point icons are referenced from the installed
+Blizzard client; image files are not redistributed with this addon.
+Map assignments, artwork IDs, tile dimensions, and coordinate bounds come from
+these Blizzard build 1.60.1.71091 tables, exported through wago.tools:
+https://wago.tools/db2/UiMap/csv?build=1.60.1.71091
+https://wago.tools/db2/UiMapAssignment/csv?build=1.60.1.71091
+https://wago.tools/db2/UiMapArt/csv?build=1.60.1.71091
+https://wago.tools/db2/UiMapArtStyleLayer/csv?build=1.60.1.71091
+https://wago.tools/db2/UiMapArtTile/csv?build=1.60.1.71091
+https://wago.tools/db2/UiMapXMapArt/csv?build=1.60.1.71091
+Retrieved: 2026-11-27. CSV SHA256 hashes are recorded in the source manifest.
+Native icon states and frame behavior were checked against:
+https://github.com/Gethe/wow-ui-source/blob/forever/Interface/AddOns/Blizzard_UIPanels_Game/Shared/TaxiFrame.lua
 
 Preflight Forever bundled flight-time data
 

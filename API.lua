@@ -112,6 +112,22 @@ local function Player(mapID, bestMapID)
     end
 end
 
+local function ZoneMap(mapID)
+    local visited = {}
+    for _ = 1, 20 do
+        if not mapID or visited[mapID] then return nil end
+        visited[mapID] = true
+        local info = C_Map and Call(C_Map.GetMapInfo, mapID)
+        local kind = Number(Field(info, "mapType"))
+        if kind == 3 then return mapID end
+        -- Known zone IDs still work if the client omits map metadata.
+        local known = ns.ZoneConnections and ns.ZoneConnections.NormalizeMap(mapID)
+        if known then return known end
+        if kind == 2 then return nil end
+        mapID = ID(Field(info, "parentMapID"))
+    end
+end
+
 -- Radians counterclockwise from north, or nil where the client withholds it.
 function A.Facing()
     return Number(Call(GetPlayerFacing))
@@ -205,6 +221,8 @@ function A.GetPreview(db)
     if not faction then return nil, "Your faction is not available yet." end
     local player = Player(mapID, best)
     if not player then return nil, "Your position is unavailable here. Try outdoors." end
+    player.mapID = best
+    player.zoneMapID = ZoneMap(best)
     db = type(db) == "table" and db or {}
     local byID, out = {}, {}
     local maps = type(db.maps) == "table" and db.maps or {}
@@ -246,6 +264,13 @@ function A.GetPreview(db)
     local importedKnownCount = ImportKnownFlights(imports, byID, observed)
     local verifiedKnownCount, unverifiedCount, remoteKnownCount = 0, 0, 0
     for id, node in pairs(byID) do
+        if node.x and node.y then
+            local info = C_Map and Call(C_Map.GetMapInfoAtPosition, mapID, node.x, node.y)
+            node.zoneMapID = ZoneMap(ID(Field(info, "mapID")))
+        end
+        if not node.zoneMapID then
+            node.zoneMapID = ns.ZoneConnections and ns.ZoneConnections.GetNodeZone(id)
+        end
         local known = observed[id]
         if type(known) == "boolean" then
             node.knowledgeSource = "flight-master"

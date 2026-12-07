@@ -23,7 +23,7 @@ if (Object.values(versions).includes(undefined) || new Set(Object.values(version
 }
 console.log(`Version ${versions['PreflightForever.toc']} matches in TOC, Main.lua, package.json and CHANGELOG.md`);
 
-for (const file of ['tests/model_spec.lua', 'tests/api_spec.lua', 'tests/timings_spec.lua', 'tests/routes_spec.lua', 'tests/tracker_spec.lua', 'tests/integration_spec.lua', 'tests/ui_spec.lua']) {
+for (const file of ['tests/model_spec.lua', 'tests/api_spec.lua', 'tests/timings_spec.lua', 'tests/routes_spec.lua', 'tests/taximap_spec.lua', 'tests/fares_spec.lua', 'tests/zone_connections_spec.lua', 'tests/tracker_spec.lua', 'tests/integration_spec.lua', 'tests/layout_spec.lua', 'tests/ui_spec.lua', 'tests/options_spec.lua', 'tests/minimap_spec.lua']) {
   if (!fs.existsSync(file)) throw new Error(`Missing test: ${file}`);
   const state = lauxlib.luaL_newstate();
   lualib.luaL_openlibs(state);

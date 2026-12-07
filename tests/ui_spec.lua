@@ -34,9 +34,9 @@ function methods:SetJustifyH(value) self.justifyH = value end
 function methods:SetJustifyV(value) self.justifyV = value end
 function methods:SetTextColor(...) self.textColor = { ... } end
 function methods:SetMaxLines(value) self.maxLines = value end
-function methods:SetText(value)
+function methods:SetText(value, ...)
     self.text = value
-    if self.kind == "Tooltip" then self.lines = {} end
+    if self.kind == "Tooltip" then self.lines = {}; self.textColor = { ... } end
     if self.kind == "EditBox" and self.scripts.OnTextChanged then
         self.scripts.OnTextChanged(self, false)
     end
@@ -65,6 +65,12 @@ function methods:SetFrameLevel(value) self.frameLevel = value end
 function methods:GetFrameLevel() return self.frameLevel or 1 end
 function methods:SetFrameStrata(value) self.strata = value end
 function methods:SetScale(value) self.scale = value end
+function methods:GetScale() return self.scale or 1 end
+function methods:SetResizable(value) self.resizable = value end
+function methods:SetResizeBounds(...) self.resizeBounds = { ... } end
+function methods:StartSizing(point) self.sizing = point end
+function methods:SetNormalTexture(value) self.normalTexture = value end
+function methods:RegisterEvent(value) self.events = self.events or {}; self.events[value] = true end
 function methods:SetAlpha(value) self.alpha = value end
 function methods:GetEffectiveScale()
     return (self.scale or 1) * (self.parent and self.parent:GetEffectiveScale() or 1)
@@ -86,7 +92,7 @@ function methods:SetMotionScriptsWhileDisabled(value) self.motionWhileDisabled =
 function methods:RegisterForDrag(...) self.dragButtons = { ... } end
 function methods:RegisterForClicks(...) self.clickButtons = { ... } end
 function methods:StartMoving() self.moving = true end
-function methods:StopMovingOrSizing() self.moving = false end
+function methods:StopMovingOrSizing() self.moving, self.sizing = false, nil end
 function methods:SetScript(event, handler)
     assert(handler == nil or type(handler) == "function", "invalid script handler for " .. event)
     self.scripts[event] = handler
@@ -146,7 +152,9 @@ local function harness(options)
     UIParent = widget("Frame", "UIParent")
     UIParent:SetSize(1920, 1080)
     UIParent.centerX, UIParent.centerY = 960, 540
+    GetPhysicalScreenSize = function() return h.physicalWidth or 1920, h.physicalHeight or 1080 end
     GameTooltip = widget("Tooltip", "GameTooltip")
+    GetCoinTextureString = function(copper) return "coins:" .. copper end
     STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TTF"
     UISpecialFrames = {}
     h.layer = { layerWidth = 1000, layerHeight = 650, tileWidth = 256, tileHeight = 256 }
@@ -156,8 +164,14 @@ local function harness(options)
         if name == "UI-WorldMapArrow" then return { width = 32, height = 32 } end
     end } or nil
     C_Map = {
-        GetMapArtLayers = function() return h.layers or (h.layer and { h.layer } or nil) end,
-        GetMapArtLayerTextures = function(_, index) return h.texturesByLayer and h.texturesByLayer[index] or h.textures end,
+        GetMapArtLayers = function(mapID)
+            h.artMapID = mapID
+            return h.layers or (h.layer and { h.layer } or nil)
+        end,
+        GetMapArtLayerTextures = function(mapID, index)
+            h.textureMapID = mapID
+            return h.texturesByLayer and h.texturesByLayer[index] or h.textures
+        end,
         GetMapArtBackgroundAtlas = function() return h.backgroundAtlas or "AdventureMap_TileBg" end,
     }
     local ns = { db = { maps = {}, learned = {}, autoDepart = true } }
@@ -173,6 +187,7 @@ local function harness(options)
         return h.databaseDuration, h.databaseSource
     end }
     assert(loadfile("Model.lua"))("PreflightForever", ns)
+    assert(loadfile("Layout.lua"))("PreflightForever", ns)
     ns.Print = function(message) h.messages[#h.messages + 1] = message end
     ns.Refresh = function()
         h.refreshCount = h.refreshCount + 1
@@ -221,6 +236,27 @@ local function harness(options)
             if label and label:GetText():find(text, 1, true) then return true end
         end
         return false
+    end
+    function h:tooltipHas(text)
+        for _, line in ipairs(GameTooltip.lines) do
+            if type(line[1]) == "string" and line[1]:find(text, 1, true) then return true end
+        end
+        return false
+    end
+    function h:nativeMap()
+        self.layer = { layerWidth = 512, layerHeight = 512, tileWidth = 512, tileHeight = 512 }
+        self.textures = { 8033753 }
+        self.ns.TaxiMap = {
+            GetDescriptor = function(mapID)
+                equal(mapID, 1415)
+                return { mapID = 1463, fileID = 8033753, size = 512 }
+            end,
+            Project = function(mapID, point)
+                equal(mapID, 1415)
+                if point.noProjection then return nil end
+                return 0.1 + point.x * 0.7, 0.05 + point.y * 0.8
+            end,
+        }
     end
     function h:idleFooter()
         equal(self.details.title:GetText(), "ROUTE PREVIEW")
@@ -297,15 +333,13 @@ test("missing discovery data leaves points red and explains how to refresh it", 
     h:render()
     equal(#h:pins(), 3)
     equal(#h:rows(), 0)
-    -- The closest point is still the departure (gold); nothing else is selectable.
+    -- The closest point is still the departure (green); nothing else is selectable.
     equal(h.ns.origin, h.ns.preview.nodes[1])
     for _, pin in ipairs(h:pins()) do
         equal(pin:IsEnabled(), false)
         equal(pin.motionWhileDisabled, true)
         local isOrigin = pin.node == h.ns.origin
-        near(pin.icon.vertexColor[1], 1)
-        near(pin.icon.vertexColor[2], isOrigin and 0.78 or 0.18)
-        near(pin.icon.vertexColor[3], isOrigin and 0.34 or 0.16)
+        equal(pin.icon.texture, "Interface\\TaxiFrame\\UI-Taxi-Icon-" .. (isOrigin and "Green" or "Red"))
         h:click(pin)
         pin.scripts.OnClick(pin)
     end
@@ -338,7 +372,7 @@ test("unverified remote points stay red and disabled with honest footer text", f
     h:render()
     local pin = h:one(function(item) return item.kind == "Button" and item.icon and item.node == node end)
     equal(pin:IsEnabled(), false)
-    near(pin.icon.vertexColor[2], 0.18)
+    equal(pin.icon.texture, "Interface\\TaxiFrame\\UI-Taxi-Icon-Red")
     equal(#h:rows(), 1)
     pin.scripts.OnEnter(pin)
     assert(h:footerHas("Unverified flight point"))
@@ -361,8 +395,7 @@ test("an API-reported all-unknown map does not claim synchronization is required
     assert(not h:hasText("Open a flight master's map to refresh unavailable discovery data."))
     for _, pin in ipairs(h:pins()) do
         equal(pin:IsEnabled(), false)
-        near(pin.icon.vertexColor[1], 1)
-        near(pin.icon.vertexColor[2], pin.node == h.ns.origin and 0.78 or 0.18)
+        equal(pin.icon.texture, "Interface\\TaxiFrame\\UI-Taxi-Icon-" .. (pin.node == h.ns.origin and "Green" or "Red"))
     end
 end)
 
@@ -378,7 +411,7 @@ test("learned routes and undiscovered points get distinct labels", function()
     equal(rows[1].state.text, "Route seen at this flight master")
     local pin = h:one(function(item) return item.kind == "Button" and item.node and item.icon and item.node.id == 30 end)
     equal(pin:IsEnabled(), false)
-    near(pin.icon.vertexColor[2], 0.18)
+    equal(pin.icon.texture, "Interface\\TaxiFrame\\UI-Taxi-Icon-Red")
     h:click(pin)
     pin.scripts.OnClick(pin)
     equal(#h.queued, 0)
@@ -409,7 +442,7 @@ test("map pins and destination rows queue their own stable destination", functio
         and item.node.id == 30 and item.icon and item.shown end)
     h:click(target)
     equal(h.ns.db.queue.destinationID, 30)
-    equal(target.width, 25)
+    equal(target.width, 23)
     equal(h:button("Depart now"):IsEnabled(), false)
 end)
 
@@ -420,14 +453,14 @@ test("map tiles preserve aspect ratio and crop partial final tiles", function()
     equal(#tiles, 12)
     local last = tiles[12]
     equal(last.texture, 1012)
-    near(last.parent.width, 628)
-    near(last.parent.height, 408.2)
-    near(last.width, 232 * 0.628)
-    near(last.height, 138 * 0.628)
+    near(last.parent.width, h.ns.UI.GetLayoutDiagnostics().mapBoxSize)
+    near(last.parent.height, (h.ns.UI.GetLayoutDiagnostics().mapBoxSize * 0.65))
+    near(last.width, 232 * (h.ns.UI.GetLayoutDiagnostics().mapBoxSize / 1000))
+    near(last.height, 138 * (h.ns.UI.GetLayoutDiagnostics().mapBoxSize / 1000))
     near(last.texCoord[2], 232 / 256)
     near(last.texCoord[4], 138 / 256)
-    near(last.points[1][4], 768 * 0.628)
-    near(last.points[1][5], -512 * 0.628)
+    near(last.points[1][4], 768 * (h.ns.UI.GetLayoutDiagnostics().mapBoxSize / 1000))
+    near(last.points[1][5], -512 * (h.ns.UI.GetLayoutDiagnostics().mapBoxSize / 1000))
 end)
 
 test("map art draws above the dark panel with the native map background underneath", function()
@@ -467,7 +500,7 @@ test("a complete alternate art layer replaces an incomplete first layer", functi
     local art = h:find(function(item) return item.kind == "Texture" and type(item.texture) == "number" and item.shown end)
     equal(#art, 4)
     equal(art[4].texture, 2004)
-    near(art[4].points[1][4], 512 * 0.628)
+    near(art[4].points[1][4], 512 * (h.ns.UI.GetLayoutDiagnostics().mapBoxSize / 1000))
     near(art[4].texCoord[2], 488 / 512)
     near(art[4].texCoord[4], 138 / 512)
     equal(#h:pins(), 3)
@@ -656,16 +689,17 @@ test("reset restores launcher and planner anchors and clears saved positions", f
     equal(h.window.points[1][5], 0)
 end)
 
-test("destination details stay in the footer while the launcher keeps its tooltip", function()
+test("destination hover shows both the native tooltip and footer details", function()
     local h = harness()
     h:preview()
     local row = h:rows()[1]
     local tooltipShows = GameTooltip.showCount or 0
     row.scripts.OnEnter(row)
     equal(h.details.title:GetText(), "Centerville")
-    equal(GameTooltip:IsShown(), false)
-    equal(GameTooltip.owner, nil)
-    equal(GameTooltip.showCount or 0, tooltipShows)
+    equal(GameTooltip:IsShown(), true)
+    equal(GameTooltip.owner, row)
+    equal(GameTooltip.text, "Centerville")
+    assert((GameTooltip.showCount or 0) > tooltipShows)
     row.scripts.OnLeave(row)
     equal(GameTooltip:IsShown(), false)
     h:idleFooter()
@@ -676,6 +710,162 @@ test("destination details stay in the footer while the launcher keeps its toolti
     check:SetChecked(false)
     check.scripts.OnClick(check)
     equal(h.ns.db.autoDepart, false)
+end)
+
+test("native map art projects every pin, player marker, and route into the taxi map", function()
+    local h = harness()
+    h:nativeMap()
+    h:preview()
+    h:recordRoute(120)
+    h:rows()[1].scripts.OnEnter(h:rows()[1])
+    equal(h.artMapID, 1463)
+    equal(h.textureMapID, 1463)
+    local art = h:one(function(item) return item.kind == "Texture" and item.texture == 8033753 and item.shown end)
+    local canvas = art.parent
+    near(canvas:GetWidth(), h.ns.UI.GetLayoutDiagnostics().mapBoxSize)
+    near(canvas:GetHeight(), h.ns.UI.GetLayoutDiagnostics().mapBoxSize)
+    near(art:GetWidth(), h.ns.UI.GetLayoutDiagnostics().mapBoxSize)
+    near(art:GetHeight(), h.ns.UI.GetLayoutDiagnostics().mapBoxSize)
+    equal(#h:find(function(item) return item.kind == "Texture" and type(item.texture) == "number"
+        and item.texture >= 1001 and item.texture <= 1012 and item.shown end), 0)
+
+    local positions = {}
+    for _, pin in ipairs(h:pins()) do
+        local x = (0.1 + pin.node.x * 0.7) * h.ns.UI.GetLayoutDiagnostics().mapBoxSize
+        local y = -(0.05 + pin.node.y * 0.8) * h.ns.UI.GetLayoutDiagnostics().mapBoxSize
+        near(pin.points[1][4], x)
+        near(pin.points[1][5], y)
+        positions[pin.node.id] = { x, y }
+    end
+    for _, pair in ipairs({ { 10, 30 }, { 30, 20 } }) do
+        local a, b = positions[pair[1]], positions[pair[2]]
+        local matching = h:find(function(item)
+            return item.kind == "Line" and item.shown
+                and math.abs(item.startPoint[3] - a[1]) < 0.000001
+                and math.abs(item.startPoint[4] - a[2]) < 0.000001
+                and math.abs(item.endPoint[3] - b[1]) < 0.000001
+                and math.abs(item.endPoint[4] - b[2]) < 0.000001
+        end)
+        assert(#matching > 0, "route hop must connect the projected map pins")
+    end
+    local arrow = h:one(function(item) return item.kind == "Texture" and item.atlas == "UI-WorldMapArrow" end)
+    near(arrow.parent.points[1][4], (0.1 + 0.21 * 0.7) * h.ns.UI.GetLayoutDiagnostics().mapBoxSize)
+    near(arrow.parent.points[1][5], -(0.05 + 0.22 * 0.8) * h.ns.UI.GetLayoutDiagnostics().mapBoxSize)
+    equal(h.ns.preview.mapID, 1415)
+    near(h.ns.preview.nodes[2].x, 0.8)
+    near(h.ns.preview.nodes[2].y, 0.8)
+end)
+
+test("native taxi art uses its verified file when map-layer APIs are unavailable", function()
+    local h = harness()
+    h:nativeMap()
+    C_Map.GetMapArtLayers, C_Map.GetMapArtLayerTextures = nil, nil
+    h:preview()
+    local art = h:one(function(item) return item.kind == "Texture" and item.texture == 8033753 and item.shown end)
+    near(art:GetWidth(), art:GetHeight())
+    equal(#h:pins(), 3)
+    equal(h.ns.UI.GetMapDiagnostics().mode, "ready")
+end)
+
+test("missing taxi projection hides mismatched markers and routes while preserving the list", function()
+    local h = harness()
+    h:nativeMap()
+    h:preview()
+    h:recordRoute(120)
+    h.ns.preview.nodes[2].noProjection = true
+    h.ns.preview.player.noProjection = true
+    h.ns.TaxiMap.Project = function(_, point)
+        if point.id == 20 or point.noProjection then return nil end
+        return 0.1 + point.x * 0.7, 0.05 + point.y * 0.8
+    end
+    h:render()
+    equal(#h:pins(), 2)
+    equal(#h:rows(), 2)
+    local arrow = h:one(function(item) return item.kind == "Texture" and item.atlas == "UI-WorldMapArrow" end)
+    equal(arrow.parent:IsShown(), false)
+    h:rows()[1].scripts.OnEnter(h:rows()[1])
+    equal(#h:routeLines(), 0)
+    assert(h:footerHas("Route: Origin > Northwatch > Centerville"))
+end)
+
+test("native marker colors distinguish departure, known, hovered, queued, and unknown points", function()
+    local h = harness()
+    h:preview()
+    local function pin(id)
+        return h:one(function(item) return item.kind == "Button" and item.node and item.icon and item.node.id == id end)
+    end
+    equal(pin(10).icon.texture, "Interface\\TaxiFrame\\UI-Taxi-Icon-Green")
+    equal(pin(20).icon.texture, "Interface\\TaxiFrame\\UI-Taxi-Icon-White")
+    near(pin(20).icon.vertexColor[1], 1)
+    near(pin(20).icon.vertexColor[2], 1)
+    near(pin(20).icon.vertexColor[3], 1)
+    equal(pin(20).highlight[1], "Interface\\TaxiFrame\\UI-Taxi-Icon-Highlight")
+    pin(20).scripts.OnEnter(pin(20))
+    near(pin(20).icon.vertexColor[2], 0.78)
+    near(pin(20).icon.vertexColor[3], 0.34)
+    pin(20).scripts.OnLeave(pin(20))
+    near(pin(20).icon.vertexColor[2], 1)
+    h:click(pin(20))
+    near(pin(20).icon.vertexColor[2], 0.78)
+    h.ns.preview.nodes[3].learned = false
+    h:render()
+    equal(pin(30).icon.texture, "Interface\\TaxiFrame\\UI-Taxi-Icon-Red")
+    local queue = h.ns.db.queue
+    pin(30).scripts.OnEnter(pin(30))
+    equal(pin(30).icon.texture, "Interface\\TaxiFrame\\UI-Taxi-Icon-Red")
+    pin(30).scripts.OnClick(pin(30))
+    equal(h.ns.db.queue, queue)
+end)
+
+test("route-only intermediate nodes are gray markers that cannot queue a flight", function()
+    local h = harness()
+    h:nativeMap()
+    h:preview()
+    h:recordRoute(120)
+    table.remove(h.ns.preview.nodes, 3)
+    h:render()
+    local row = h:rows()[1]
+    row.scripts.OnEnter(row)
+    local marker = h:one(function(item) return item.kind == "Frame" and item.icon
+        and item.icon.texture == "Interface\\TaxiFrame\\UI-Taxi-Icon-Nub" and item.shown end)
+    equal(marker.scripts.OnClick, nil)
+    equal(marker.mouseEnabled, nil)
+    near(marker.points[1][4], (0.1 + 0.4 * 0.7) * h.ns.UI.GetLayoutDiagnostics().mapBoxSize)
+    near(marker.points[1][5], -(0.05 + 0.1 * 0.8) * h.ns.UI.GetLayoutDiagnostics().mapBoxSize)
+    equal(#h:rows(), 1)
+    equal(#h.queued, 0)
+    row.scripts.OnLeave(row)
+    equal(marker:IsShown(), false)
+end)
+
+test("native tooltip and footer show estimated fare then the current flight master's exact quote", function()
+    local h = harness()
+    assert(loadfile("Fares.lua"))("PreflightForever", h.ns)
+    h.ns.RouteEdgeInfo = { [10] = { [30] = { cost = 100 } }, [30] = { [20] = { cost = 440 } } }
+    h:preview()
+    h:recordRoute(120)
+    local row = h:rows()[1]
+    row.scripts.OnEnter(row)
+    equal(GameTooltip.text, "Centerville")
+    near(GameTooltip.textColor[1], 1)
+    near(GameTooltip.textColor[2], 0.82)
+    equal(GameTooltip.anchor, "ANCHOR_RIGHT")
+    assert(h:tooltipHas("Estimated fare: coins:540"))
+    assert(h:tooltipHas("Flight time: ~2:00"))
+    assert(h:footerHas("Estimated fare: coins:540"))
+    assert(h:footerHas("Flight time: ~2m 00s"))
+    assert(h:footerHas("Route: Origin > Northwatch > Centerville"))
+
+    h.ns.taxiOpen = true
+    h.ns.live = { mapID = 1415, sourceID = 10, nodes = { { id = 20, state = "REACHABLE", cost = 432 } } }
+    h:render()
+    assert(h:tooltipHas("coins:432"))
+    assert(not h:tooltipHas("Estimated fare:"))
+    assert(h:footerHas("Fare: coins:432"))
+    assert(not h:footerHas("Estimated fare:"))
+    h.ns.taxiOpen = false
+    h:render()
+    assert(h:tooltipHas("Estimated fare: coins:540"))
 end)
 
 test("known list excludes the origin and unknown pins stay red despite an old queue", function()
@@ -692,9 +882,7 @@ test("known list excludes the origin and unknown pins stay red despite an old qu
     local unknown = h:one(function(item) return item.kind == "Button" and item.node and item.icon and item.node.id == 30 end)
     equal(unknown.width, 17)
     equal(unknown:IsEnabled(), false)
-    near(unknown.icon.vertexColor[1], 1)
-    near(unknown.icon.vertexColor[2], 0.18)
-    near(unknown.icon.vertexColor[3], 0.16)
+    equal(unknown.icon.texture, "Interface\\TaxiFrame\\UI-Taxi-Icon-Red")
 end)
 
 test("hover draws each cached hop and directional arrowheads through intermediate stops", function()
@@ -703,30 +891,35 @@ test("hover draws each cached hop and directional arrowheads through intermediat
     h:recordRoute(120)
     local row = h:rows()[1]
     row.scripts.OnEnter(row)
-    equal(GameTooltip:IsShown(), false)
-    equal(GameTooltip.owner, nil)
+    equal(GameTooltip:IsShown(), true)
+    equal(GameTooltip.owner, row)
     equal(h.details.title:GetText(), "Centerville")
     local lines = h:routeLines()
     assert(#lines > 6)
     equal(lines[1].layer, "OVERLAY")
-    near(lines[1].startPoint[3], 0.2 * 628)
-    near(lines[1].startPoint[4], -0.2 * 408.2)
-    near(lines[1].endPoint[3], 0.4 * 628)
-    near(lines[1].endPoint[4], -0.1 * 408.2)
+    near(lines[1].startPoint[3], 0.2 * h.ns.UI.GetLayoutDiagnostics().mapBoxSize)
+    near(lines[1].startPoint[4], -0.2 * (h.ns.UI.GetLayoutDiagnostics().mapBoxSize * 0.65))
+    near(lines[1].endPoint[3], 0.4 * h.ns.UI.GetLayoutDiagnostics().mapBoxSize)
+    near(lines[1].endPoint[4], -0.1 * (h.ns.UI.GetLayoutDiagnostics().mapBoxSize * 0.65))
     local firstDX = lines[1].endPoint[3] - lines[1].startPoint[3]
     local firstDY = lines[1].endPoint[4] - lines[1].startPoint[4]
-    for index = 2, 3 do
+    -- Each hop has a dark outline and light inner line before its chevrons.
+    equal(lines[1].thickness, 3)
+    equal(lines[2].thickness, 1)
+    for index = 3, 4 do
         local arrow = lines[index]
+        equal(arrow.thickness, 2)
         local dx = arrow.endPoint[3] - arrow.startPoint[3]
         local dy = arrow.endPoint[4] - arrow.startPoint[4]
         assert(dx * firstDX + dy * firstDY > 0, "arrowhead points backwards")
     end
-    local finalHop = h:one(function(item) return item.kind == "Line" and item.shown
-        and math.abs(item.startPoint[3] - 0.4 * 628) < 0.000001
-        and math.abs(item.startPoint[4] + 0.1 * 408.2) < 0.000001
-        and math.abs(item.endPoint[3] - 0.8 * 628) < 0.000001
-        and math.abs(item.endPoint[4] + 0.8 * 408.2) < 0.000001 end)
-    equal(finalHop.thickness, 2)
+    local finalHops = h:find(function(item) return item.kind == "Line" and item.shown
+        and math.abs(item.startPoint[3] - 0.4 * h.ns.UI.GetLayoutDiagnostics().mapBoxSize) < 0.000001
+        and math.abs(item.startPoint[4] + 0.1 * (h.ns.UI.GetLayoutDiagnostics().mapBoxSize * 0.65)) < 0.000001
+        and math.abs(item.endPoint[3] - 0.8 * h.ns.UI.GetLayoutDiagnostics().mapBoxSize) < 0.000001
+        and math.abs(item.endPoint[4] + 0.8 * (h.ns.UI.GetLayoutDiagnostics().mapBoxSize * 0.65)) < 0.000001 end)
+    assert(#finalHops >= 1)
+    assert(finalHops[1].thickness > 0)
     assert(h:footerHas("Route: Origin > Northwatch > Centerville"))
     assert(h:footerHas("Flight time: ~2m 00s"))
     assert(h:footerHas("Recorded flight"))
@@ -873,8 +1066,8 @@ test("hover remains on the same visible pin through periodic renders", function(
     equal(pin.hideCount or 0, hidden)
     equal(#h:routeLines(), count)
     equal(h.details.title:GetText(), "Centerville")
-    equal(GameTooltip.owner, nil)
-    equal(GameTooltip:IsShown(), false)
+    equal(GameTooltip.owner, pin)
+    equal(GameTooltip:IsShown(), true)
     assert(h:footerHas("Route: Origin > Northwatch > Centerville"))
 end)
 
@@ -1055,6 +1248,180 @@ test("the button shows a wind rider for Horde and a gryphon otherwise", function
     h.ns.API.Faction = function() return 2 end
     h:render()
     equal(h.launcher.icon.texture, gryphon)
+end)
+
+test("zone selection labels map distance and explains unavailable departures", function()
+    local h = harness()
+    h:preview()
+    h.ns.preview.departureInfo = { mode = "zone-distance", zoneMapID = 1418 }
+    h.ns.distance = 2100
+    h:render()
+    assert(h:hasText("Closest: Origin  ~2100 yd (map distance)"))
+    h.ns.origin = nil
+    h.ns.preview.departureInfo = { mode = "unavailable", reason = "Your current zone is unavailable." }
+    h:render()
+    assert(h:hasText("Your current zone is unavailable."))
+    for _, row in ipairs(h:rows()) do equal(row:IsEnabled(), false) end
+    for _, pin in ipairs(h:pins()) do equal(pin:IsEnabled(), false) end
+end)
+
+test("100 percent stays the same physical size across ElvUI root scales", function()
+    local h = harness()
+    h:preview()
+    for _, factor in ipairs({ 0.5, 0.711111, 1, 1.25 }) do
+        UIParent:SetScale(factor)
+        UIParent:SetSize(1920 * 768 / 1080 / factor, 768 / factor)
+        h.ns.UI.ApplySettings()
+        local pixelScale = h.window:GetEffectiveScale() * 1080 / 768
+        near(pixelScale, 1)
+        near(h.window:GetWidth() * pixelScale, 900)
+        near(h.window:GetHeight() * pixelScale, 740)
+        equal(h:rows()[1].name.fontSize, 16)
+        equal(UIParent:GetScale(), factor)
+        equal(GameTooltip.scale, nil)
+    end
+end)
+
+test("addon scale and text size are independent preferences", function()
+    local h = harness()
+    h:preview()
+    h.ns.db.uiScale = 1.25
+    h.ns.UI.ApplySettings()
+    near(h.window:GetScale(), 1.25)
+    equal(h:rows()[1].name.fontSize, 16)
+    local rowHeight = h:rows()[1]:GetHeight()
+    h.ns.db.textScale = 1.5
+    h.ns.UI.ApplySettings()
+    near(h.window:GetScale(), 1.25)
+    equal(h:rows()[1].name.fontSize, 24)
+    assert(h:rows()[1]:GetHeight() > rowHeight)
+    assert(h.details.route:GetHeight() >= 3 * 18 * 1.5)
+    near(UIParent:GetScale(), 1)
+end)
+
+test("resizing changes map geometry while keeping text and route pins aligned", function()
+    local h = harness()
+    h:nativeMap()
+    h:preview()
+    h:recordRoute(100)
+    local pin = h:pins()[2]
+    pin.scripts.OnEnter(pin)
+    local before = h.ns.UI.GetLayoutDiagnostics().mapBoxSize
+    local grip = h.names.PreflightResizeGrip
+    grip.scripts.OnMouseDown(grip, "LeftButton")
+    h.window:SetSize(1100, 850)
+    h.window.scripts.OnSizeChanged(h.window)
+    grip.scripts.OnMouseUp(grip, "LeftButton")
+    local box = h.ns.UI.GetLayoutDiagnostics().mapBoxSize
+    assert(box > before)
+    equal(h.ns.db.windowSize.width, 1100)
+    equal(h.ns.db.windowSize.height, 850)
+    equal(h:rows()[1].name.fontSize, 16)
+    for _, current in ipairs(h:pins()) do
+        near(current.points[1][4], (0.1 + current.node.x * 0.7) * box)
+        near(current.points[1][5], -(0.05 + current.node.y * 0.8) * box)
+    end
+    assert(#h:routeLines() > 0)
+end)
+
+test("large text keeps footer and controls inside the minimum window", function()
+    local h = harness()
+    h:preview()
+    h.ns.db.textScale = 1.5
+    h.ns.db.windowSize = { width = 400, height = 320 }
+    h.ns.UI.ApplySettings()
+    local info = h.ns.UI.GetLayoutDiagnostics()
+    for _, text in ipairs({ "Settings", "Clear queue", "Depart now" }) do
+        local control = h:button(text)
+        local anchor = control.points[1]
+        assert(anchor[4] >= 0 and anchor[4] + control:GetWidth() <= info.width)
+        assert(-anchor[5] + control:GetHeight() <= info.height)
+    end
+    local settings = h:button("Settings")
+    local check = h:one(function(item) return item.kind == "CheckButton" end)
+    local autoText = h:one(function(item) return item.text == "Auto-depart" end)
+    assert(check.points[1][4] + autoText.points[1][4] + autoText:GetWidth() <= settings.points[1][4])
+    assert(h.details.note.points[1][5] * -1 + h.details.note:GetHeight() <= h.details:GetHeight())
+end)
+
+test("display watcher compensates a later ElvUI change even with launchers hidden", function()
+    local h = harness()
+    h:preview()
+    h.ns.db.showFloatingButton = false
+    h.ns.UI.ApplySettings()
+    equal(h.launcher:IsShown(), false)
+    UIParent:SetScale(0.64)
+    UIParent:SetSize(1920 * 768 / 1080 / 0.64, 768 / 0.64)
+    local watch = h.names.PreflightDisplayWatch
+    watch.scripts.OnUpdate(watch, 0.6)
+    near(h.window:GetEffectiveScale() * 1080 / 768, 1)
+    equal(h.launcher:IsShown(), false)
+    h.ns.UI.Show()
+    equal(h.window:IsShown(), true)
+end)
+
+test("display shrink fits geometry and preserves the requested size", function()
+    local h = harness()
+    h:preview()
+    h.physicalWidth, h.physicalHeight = 1280, 720
+    UIParent:SetSize(1280, 720)
+    h.names.PreflightDisplayWatch.scripts.OnEvent(nil, "DISPLAY_SIZE_CHANGED")
+    assert(h.window:GetHeight() <= 696)
+    equal(h.ns.db.windowSize.height, 740)
+    equal(h:rows()[1].name.fontSize, 16)
+    h.ns.UI.Hide()
+    h.ns.UI.Show()
+    assert(h.window:GetHeight() <= 696)
+end)
+
+test("layout reset restores access without erasing flight data or behavior preferences", function()
+    local h = harness()
+    h:preview()
+    h:recordRoute(100)
+    h:click(h:rows()[1])
+    local queue, maps, learned = h.ns.db.queue, h.ns.db.maps, h.ns.db.learned
+    h.ns.db.uiScale, h.ns.db.textScale = 1.5, 1.5
+    h.ns.db.showFloatingButton, h.ns.db.showMinimapButton = false, false
+    h.ns.db.showDestinationTooltips, h.ns.db.autoDepart = false, false
+    h.ns.db.windowSize = { width = 1100, height = 850 }
+    h.ns.UI.ResetLayout()
+    equal(h.ns.db.uiScale, 1)
+    equal(h.ns.db.textScale, 1)
+    equal(h.window:GetWidth(), 900)
+    equal(h.window:GetHeight(), 740)
+    equal(h.launcher:IsShown(), true)
+    equal(h.ns.db.showMinimapButton, true)
+    equal(h.ns.db.queue, queue)
+    equal(h.ns.db.maps, maps)
+    equal(h.ns.db.learned, learned)
+    equal(h.ns.db.showDestinationTooltips, false)
+    equal(h.ns.db.autoDepart, false)
+end)
+
+test("settings button opens the addon settings", function()
+    local h = harness()
+    local opened = 0
+    h.ns.Options = { Open = function() opened = opened + 1 end }
+    h:click(h:button("Settings"))
+    equal(opened, 1)
+end)
+
+test("hiding during resize stops sizing and allows later scale changes", function()
+    local h = harness()
+    h:preview()
+    h.ns.UI.Show()
+    local grip = h.names.PreflightResizeGrip
+    grip.scripts.OnMouseDown(grip, "LeftButton")
+    h.window:SetSize(1000, 800)
+    h.ns.UI.Hide()
+    equal(h.window.sizing, nil)
+    equal(h.ns.db.windowSize.width, 1000)
+    assert(h.ns.db.windowPosition.physical)
+    h.ns.db.uiScale = 1.25
+    h.ns.UI.ApplySettings()
+    h.ns.UI.Show()
+    near(h.window:GetScale(), 1.25)
+    equal(h.window.points[1][1], "CENTER")
 end)
 
 print(string.format("%d UI smoke tests passed", passed))
