@@ -1,5 +1,6 @@
 local ns = {}
 assert(loadfile("Model.lua"))("PreflightForever", ns)
+assert(loadfile("RoutesData.lua"))("PreflightForever", ns)
 assert(loadfile("API.lua"))("PreflightForever", ns)
 local A = ns.API
 local tests, passed = {}, 0
@@ -218,36 +219,87 @@ test("old mixed discovery cache is not evidence in either direction", function()
     equal(db.learned[3], nil)
 end)
 
-test("a real flight-master visit corrects a remote false positive across refresh and reload", function()
+test("an unavailable flight stays unknown when the only positive is a remote flag", function()
     local db = {}
-    ForeverDungeonJournalCharacterDB = { flightPointsVersion = 2, flightPoints = { destination = true } }
-    equal(find(assert(A.GetPreview(db)).nodes, 2).learned, true)
     kinds[2] = "DISTANT"
     assert(ns.Model.RecordSnapshot(db, assert(A.GetLive()), 100))
     equal(db.observed[2], false)
-    ForeverDungeonJournalCharacterDB = { flightPointsVersion = 2, flightPoints = { destination = true } }
     for _ = 1, 2 do
         local preview = assert(A.GetPreview(db))
         equal(find(preview.nodes, 2).learned, false)
         equal(find(preview.nodes, 2).locked, true)
         equal(preview.importedKnownCount, 0)
     end
-    -- Reloaded SavedVariables preserve false, rather than falling through
-    -- Lua's `or` to the optimistic remote flag or stale journal cache.
+    -- A previous build's mixed learned cache cannot confirm the remote flag.
     local reloaded = { observed = { [1] = true, [2] = false }, learned = { [2] = true } }
     equal(find(assert(A.GetPreview(reloaded)).nodes, 2).learned, false)
     equal(reloaded.learned[2], false)
 end)
 
-test("a later real visit can replace a negative correction with a learned point", function()
+test("the retired pin on Southshore cannot cover its selectable destination", function()
+    local ironforge, southshore, retired, other = 6, 14, 3207, 99001
+    local function mapNode(id, name, x, y)
+        return { nodeID = id, name = name, faction = 2, position = vector(x, y), isUndiscovered = true }
+    end
+    remote = {
+        mapNode(ironforge, "Ironforge, Dun Morogh", 0.4, 0.2),
+        mapNode(southshore, "Southshore, Hillsbrad", 0.5, 0.6),
+        mapNode(retired, "Nom de test traduit", 0.5, 0.6),
+        mapNode(other, "Another flight point", 0.5, 0.6),
+    }
+    local db = { observed = { [ironforge] = true, [southshore] = true, [retired] = false } }
+    local function check()
+        local preview = assert(A.GetPreview(db))
+        equal(find(preview.nodes, retired), nil)
+        local source = assert(find(preview.nodes, ironforge))
+        local destination = assert(find(preview.nodes, southshore))
+        equal(ns.Model.CanPlan(source, destination), true)
+        equal(find(preview.nodes, other).locked, true)
+    end
+    check()
+    db.maps = { [1415] = { nodes = {
+        [retired] = { id = retired, name = "Old cached name", faction = 2, x = 0.5, y = 0.6 },
+    } } }
+    table.remove(remote, 3)
+    check()
+
+    names[3], kinds[3] = "Old cached name", "DISTANT"
+    live[3] = { nodeID = retired, name = names[3], slotIndex = 3, state = 2, position = vector(0.25, 0.3) }
+    local snapshot = assert(A.GetLive())
+    equal(find(snapshot.nodes, retired), nil)
+    assert(find(snapshot.nodes, live[2].nodeID))
+end)
+
+test("a known Ironforge to Southshore flight survives an unavailable slot on a later map", function()
+    local ironforge, southshore = 6, 14
+    names[1], names[2] = "Ironforge, Dun Morogh", "Southshore, Hillsbrad"
+    remote[1].nodeID, remote[1].name = ironforge, names[1]
+    remote[2].nodeID, remote[2].name = southshore, names[2]
+    live[1].nodeID, live[1].name = ironforge, names[1]
+    live[2].nodeID, live[2].name = southshore, names[2]
     remote[2].isUndiscovered = true
-    local db = { observed = { [2] = false }, learned = { [2] = false } }
-    assert(ns.Model.RecordSnapshot(db, assert(A.GetLive()), 200))
-    equal(db.observed[2], true)
-    equal(find(assert(A.GetPreview(db)).nodes, 2).learned, true)
-    kinds[2] = "DISTANT"
-    assert(ns.Model.RecordSnapshot(db, assert(A.GetLive()), 300))
-    equal(find(assert(A.GetPreview(db)).nodes, 2).learned, false)
+    local db = { observed = { [southshore] = false } }
+    local fromIronforge = assert(A.GetLive())
+    assert(ns.Model.RecordSnapshot(db, fromIronforge, 200))
+    local offered = find(fromIronforge.nodes, southshore)
+    assert(A.Take(offered))
+    assert(ns.Model.RecordDuration(db, 1415, ironforge, southshore, offered.route.key, 300, 1))
+    equal(find(assert(A.GetPreview(db)).nodes, southshore).locked, false)
+
+    names[1] = "Stormwind, Elwynn"
+    live[1].nodeID, live[1].name = 2, names[1]
+    for _, kind in ipairs({ "NONE", "DISTANT", "UNREACHABLE" }) do
+        kinds[2] = kind
+        local fromStormwind = assert(A.GetLive())
+        assert(ns.Model.RecordSnapshot(db, fromStormwind, 400))
+        equal(A.Take(find(fromStormwind.nodes, southshore)), false)
+        ns.Model.InitializeKnowledge(db)
+        local destination = find(assert(A.GetPreview(db)).nodes, southshore)
+        equal(destination.learned, true)
+        equal(destination.locked, false)
+        equal(ns.Model.GetRoute(db, 1415, ironforge, southshore).duration, 300)
+    end
+    equal(#calls.flights, 1)
 end)
 
 test("unknown or omitted native states do not erase earlier corrections", function()
@@ -272,17 +324,17 @@ test("trusted journal knowledge replaces an unproven cache when remote discovery
     equal(preview.needsFlightSync, true)
 end)
 
-test("journal positives override incorrect remote flags but not a native negative correction", function()
+test("a journal-confirmed destination stays known despite an unavailable native observation", function()
     ForeverDungeonJournalCharacterDB = { flightPointsVersion = 2, flightPoints = {
         departure = true, destination = true, undiscovered = true,
     } }
     local db = { observed = { [2] = false } }
     local preview = assert(A.GetPreview(db))
-    equal(preview.importedKnownCount, 2)
+    equal(preview.importedKnownCount, 3)
     equal(find(preview.nodes, 1).learned, true)
     equal(find(preview.nodes, 1).knowledgeSource, "dungeon-journal")
-    equal(find(preview.nodes, 2).learned, false)
-    equal(find(preview.nodes, 2).knowledgeSource, "flight-master")
+    equal(find(preview.nodes, 2).learned, true)
+    equal(find(preview.nodes, 2).knowledgeSource, "dungeon-journal")
     equal(find(preview.nodes, 3).learned, true)
     equal(find(preview.nodes, 3).knowledgeSource, "dungeon-journal")
     equal(db.observed[1], nil)

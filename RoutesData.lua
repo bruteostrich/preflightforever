@@ -15,6 +15,13 @@ local _, ns = ...
 ns.RouteDataBuild = "1.60.1.71091"
 ns.RouteDataNodeCount = 65
 
+-- Retired taxi IDs may still appear in the client map at active flight masters.
+ns.RetiredTaxiNodes = {
+    [3206] = true,
+    [3207] = true,
+    [3208] = true,
+}
+
 -- source node ID, destination node ID, rounded yards flown
 ns.RouteEdges = {
     2,4,2329,

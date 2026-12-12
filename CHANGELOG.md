@@ -1,5 +1,10 @@
 # Preflight Forever changelog
 
+## 0.6.2
+
+- Fixed a red pin covering Southshore on the flight map, including when planning a flight from Ironforge. The WoW Forever client contains three unused flight points labeled `zzOLD` that appear to be development leftovers. None has any flight connections, and one sits at Southshore’s exact coordinates. Preflight now hides all three, including on previously saved maps.
+- Confirmed flight points stay known when a different flight master cannot offer a route to them. Existing characters recover discoveries backed by saved flight-master visits, reachable destinations, or verified Dungeon Journal records.
+
 ## 0.6.1
 
 - The minimap button now matches the size of your other minimap buttons. In 0.6.0 it was a fixed 32 screen pixels, about half size on 1440p and 4K displays.

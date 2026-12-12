@@ -38,6 +38,13 @@ local function ID(value)
     if value and value > 0 and value == math.floor(value) then return value end
 end
 
+-- Some retired nodes have the exact position of an active flight master.
+-- The build's retired IDs work across client languages and cached map names.
+local function ActiveTaxiID(value)
+    local id = ID(value)
+    if id and not (ns.RetiredTaxiNodes and ns.RetiredTaxiNodes[id]) then return id end
+end
+
 local function Name(value)
     value = Readable(value)
     if type(value) == "string" and value ~= "" then return value end
@@ -165,7 +172,7 @@ local function RemoteNodes(mapID, faction)
     local nodes, out = C_TaxiMap and Call(C_TaxiMap.GetTaxiNodesForMap, mapID), {}
     if type(nodes) ~= "table" then return out end
     for _, raw in ipairs(nodes) do
-        local id, name = ID(Field(raw, "nodeID")), Name(Field(raw, "name"))
+        local id, name = ActiveTaxiID(Field(raw, "nodeID")), Name(Field(raw, "name"))
         local side = Faction(Field(raw, "faction"))
         if id and name and (side == 0 or side == faction) and side ~= nil then
             local undiscovered = Field(raw, "isUndiscovered")
@@ -205,7 +212,7 @@ local function ImportKnownFlights(imports, nodes, observed)
     end
     local imported = 0
     for key, id in pairs(byName) do
-        if id and type(observed[id]) ~= "boolean" and not ImportedKnowledge(imports[id])
+        if id and observed[id] ~= true and not ImportedKnowledge(imports[id])
             and Field(found, key) == true then
             imports[id] = { source = "ForeverDungeonJournal", schema = 2, name = nodes[id].name }
             imported = imported + 1
@@ -229,7 +236,7 @@ function A.GetPreview(db)
     local cached = type(maps[mapID]) == "table" and maps[mapID].nodes
     if type(cached) == "table" then
         for _, old in pairs(cached) do
-            if type(old) == "table" and ID(old.id) and Name(old.name)
+            if type(old) == "table" and ActiveTaxiID(old.id) and Name(old.name)
                 and (old.faction == nil or old.faction == 0 or old.faction == faction) then
                 local node = {}
                 for _, key in ipairs({ "id", "name", "x", "y", "instanceID", "worldX", "worldY", "faction", "transition" }) do
@@ -272,10 +279,12 @@ function A.GetPreview(db)
             node.zoneMapID = ns.ZoneConnections and ns.ZoneConnections.GetNodeZone(id)
         end
         local known = observed[id]
-        if type(known) == "boolean" then
+        if known == true then
             node.knowledgeSource = "flight-master"
         elseif ImportedKnowledge(imports[id]) then
             known, node.knowledgeSource = true, "dungeon-journal"
+        elseif known == false then
+            node.knowledgeSource = "flight-master"
         else
             -- Forever can report every remote point as discovered. Keep
             -- those flags for diagnostics, but never turn them into proof.
@@ -424,7 +433,7 @@ function A.GetLive()
     local rawNodes = C_TaxiMap and Call(C_TaxiMap.GetAllTaxiNodes, taxiMapID)
     if type(rawNodes) == "table" then
         for _, raw in ipairs(rawNodes) do
-            local id, name = ID(Field(raw, "nodeID")), Name(Field(raw, "name"))
+            local id, name = ActiveTaxiID(Field(raw, "nodeID")), Name(Field(raw, "name"))
             local slot, rawState = ID(Field(raw, "slotIndex")), Number(Field(raw, "state"))
             if id then
                 if seen[id] then return nil, "The flight map reported an ambiguous destination." end

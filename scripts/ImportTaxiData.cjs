@@ -72,13 +72,18 @@ const pathRows = load('TaxiPath', ['ID', 'FromTaxiNode', 'ToTaxiNode', 'Cost']);
 const pointRows = load('TaxiPathNode', ['PathID', 'NodeIndex', 'ContinentID', 'Loc_0', 'Loc_1', 'Loc_2', 'Flags']);
 const nodes = new Map();
 const nodeIDs = new Set();
+const retiredNodeIDs = [];
 for (const row of nodeRows) {
   const id = integer(row, 'ID', 1), flags = integer(row, 'Flags');
   if (nodeIDs.has(id)) throw new Error(`Duplicate taxi node ${id}.`);
   nodeIDs.add(id);
+  if (/^zzOLD/i.test(row.Name_lang.trim())) {
+    retiredNodeIDs.push(id);
+    continue;
+  }
   // Ordinary discoverable faction-compatible flight services only. Nighthaven
   // class services have no character bit; transport anchors lack faction bits.
-  if (!(flags & 3) || !integer(row, 'CharacterBitNumber') || /^zzOLD/i.test(row.Name_lang.trim())) continue;
+  if (!(flags & 3) || !integer(row, 'CharacterBitNumber')) continue;
   const continent = integer(row, 'ContinentID');
   if (continent !== 0 && continent !== 1) continue;
   nodes.set(id, { id, continent, faction: flags & 3 });
@@ -132,6 +137,8 @@ lines.push('-- Ordinary discoverable nodes only: faction bits, character bit, ac
   '-- Directed edges retain native TaxiPath identity/cost; distances sum the full 3D TaxiPathNode geometry.',
   '-- Cost is preserved for auditing, not used as an assumed client routing weight.', '', 'local _, ns = ...',
   `ns.RouteDataBuild = "${build}"`, `ns.RouteDataNodeCount = ${nodes.size}`, '',
+  '-- Retired taxi IDs may still appear in the client map at active flight masters.',
+  'ns.RetiredTaxiNodes = {', ...retiredNodeIDs.sort((a, b) => a - b).map(id => `    [${id}] = true,`), '}', '',
   '-- source node ID, destination node ID, rounded yards flown', 'ns.RouteEdges = {');
 for (const edge of edges) lines.push(`    ${edge.from},${edge.to},${edge.yards},`);
 lines.push('}', '', '-- Native directed-path metadata; fares at the NPC can include discounts.', 'ns.RouteEdgeInfo = {');

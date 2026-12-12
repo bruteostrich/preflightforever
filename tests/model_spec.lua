@@ -236,14 +236,14 @@ test("snapshot merges location data without persisting live slots or prices", fu
     equal(saved.worldX, 150)
     equal(saved.slot, nil)
     equal(saved.cost, nil)
-    equal(db.learned[20], false)
-    equal(db.observed[20], false)
+    equal(db.learned[20], true)
+    equal(db.observed[20], true)
     equal(db.maps[1415].origins[10].reachable[20], nil)
 end)
 
-test("native visits correct both remote positive and negative discovery", function()
+test("native visits supersede unverified flags and retain proven destinations", function()
     local _, live = fixture()
-    local db = { learned = { [20] = true, [30] = false }, observed = { [20] = true, [30] = false } }
+    local db = { learned = { [20] = true, [30] = false }, observed = { [30] = false } }
     live.nodes[2].state, live.nodes[3].state = "UNREACHABLE", "REACHABLE"
     M.RecordSnapshot(db, live, 1)
     equal(db.learned[20], false)
@@ -254,8 +254,8 @@ test("native visits correct both remote positive and negative discovery", functi
     M.RecordSnapshot(db, live, 2)
     equal(db.learned[20], true)
     equal(db.observed[20], true)
-    equal(db.learned[30], false)
-    equal(db.observed[30], false)
+    equal(db.learned[30], true)
+    equal(db.observed[30], true)
 end)
 
 test("omitted points invalid states and transitions do not erase observations", function()
@@ -311,7 +311,8 @@ test("initialization retains proven imports and discards the old all-known cache
         M.InitializeKnowledge(db)
         equal(db.learned[10], nil)
         equal(db.learned[20], true)
-        equal(db.learned[30], false)
+        equal(db.learned[30], true)
+        equal(db.observed[30], false)
         equal(db.observed[20], nil, "Imports retain their separate provenance")
         equal(db.importedKnown[20].source, "ForeverDungeonJournal")
         for _, id in ipairs({ 40, 50, 60, 70, "80" }) do
@@ -321,21 +322,22 @@ test("initialization retains proven imports and discards the old all-known cache
     end
 end)
 
-test("explicit native corrections override older positive snapshots on every reload", function()
+test("reload repairs overwritten discoveries from native origins and reachable destinations", function()
     local db = { maps = { [1415] = { origins = {
         [10] = { reachable = { [20] = true, [30] = true } },
         [50] = { reachable = {} },
     } } }, learned = { [10] = true, [20] = true, [40] = false },
-        observed = { [10] = false, [20] = false, [40] = true } }
+        observed = { [10] = false, [20] = false, [40] = true, [60] = false } }
     for _ = 1, 2 do
         M.InitializeKnowledge(db)
-        equal(db.observed[10], false)
-        equal(db.observed[20], false)
-        equal(db.learned[10], false)
-        equal(db.learned[20], false)
+        equal(db.observed[10], true)
+        equal(db.observed[20], true)
+        equal(db.learned[10], true)
+        equal(db.learned[20], true)
         equal(db.learned[30], true)
         equal(db.learned[40], true)
         equal(db.observed[50], true)
+        equal(db.learned[60], false)
     end
 end)
 
@@ -442,6 +444,26 @@ local function routeFixture()
     }
     return live
 end
+
+test("flying Ironforge to Southshore keeps Southshore known when another master cannot offer it", function()
+    local db = {}
+    local ironforge = { id = 6, name = "Ironforge, Dun Morogh", state = "CURRENT", x = 0.5, y = 0.5 }
+    local southshore = { id = 14, name = "Southshore, Hillsbrad", state = "REACHABLE", x = 0.5, y = 0.7,
+        route = { key = "6:14", points = { { id = 6, x = 0.5, y = 0.5 }, { id = 14, x = 0.5, y = 0.7 } } } }
+    M.RecordSnapshot(db, { mapID = 1415, sourceID = 6, nodes = { ironforge, southshore } }, 1)
+    assert(M.RecordDuration(db, 1415, 6, 14, "6:14", 200, 1))
+    local otherMap = { mapID = 1415, sourceID = 16, nodes = {
+        { id = 16, state = "CURRENT" }, { id = 14, state = "UNREACHABLE" },
+    } }
+    M.RecordSnapshot(db, otherMap, 2)
+    M.InitializeKnowledge(db)
+    equal(db.learned[14], true)
+    equal(M.GetRoute(db, 1415, 6, 14).duration, 200)
+    equal(db.maps[1415].origins[16].reachable[14], nil)
+    local queue = assert(M.NewQueue(otherMap.nodes[1], southshore, 1415, 3))
+    local _, reason = M.ResolveQueue(queue, otherMap, { inCombat = false, onTaxi = false, dead = false, money = 1000 })
+    equal(reason, "The queued destination is not reachable from this flight master.")
+end)
 
 test("snapshot caches ordered native hops without transient slots or aliases", function()
     local db, live = {}, routeFixture()

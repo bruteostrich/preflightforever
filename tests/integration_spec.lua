@@ -180,7 +180,7 @@ test("known selection queues without reading a live map or taking a flight", fun
     equal(#h.takes, 0)
 end)
 
-test("native visits correct stale verified destinations without automatic departure", function()
+test("a journal-confirmed destination stays known when the flight master cannot offer it", function()
     for _, mode in ipairs({ "no queue", "shift", "manual" }) do
         local h = harness({ db = { importedKnown = {
             [10] = { source = "ForeverDungeonJournal", schema = 2, name = "Origin" },
@@ -195,13 +195,13 @@ test("native visits correct stale verified destinations without automatic depart
         h:advance(0.2)
         equal(h.ns.db.observed[10], true)
         equal(h.ns.db.observed[20], false)
-        equal(h.ns.db.learned[20], false)
+        equal(h.ns.db.learned[20], true)
         equal(h.ns.db.queue, queue)
         equal(#h.takes, 0)
     end
 end)
 
-test("the final live read corrects knowledge before an unreachable flight is rejected", function()
+test("the final live read rejects an unavailable flight while preserving discovery and queue", function()
     local h = harness()
     local queue = h:queue()
     h.getLive = function(read)
@@ -213,16 +213,16 @@ test("the final live read corrects knowledge before an unreachable flight is rej
     h:advance(0.2)
     equal(h.liveReads, 2)
     equal(#h.takes, 0)
-    equal(h.ns.db.observed[20], false)
-    equal(h.ns.db.learned[20], false)
+    equal(h.ns.db.observed[20], true)
+    equal(h.ns.db.learned[20], true)
     equal(h.ns.live.nodes[2].state, "UNREACHABLE")
     equal(h.ns.db.queue, queue)
     assert(h:said("not reachable"))
     h:event("TAXIMAP_CLOSED")
     local reloaded = harness({ db = h.ns.db })
-    equal(reloaded.ns.db.observed[20], false)
-    equal(reloaded.ns.db.learned[20], false)
-    equal(reloaded.ns.db.queue, nil)
+    equal(reloaded.ns.db.observed[20], true)
+    equal(reloaded.ns.db.learned[20], true)
+    equal(reloaded.ns.db.queue.destinationID, 20)
 end)
 
 test("a native visit can replace an earlier negative correction with learned status", function()
@@ -258,7 +258,7 @@ test("node status changes refresh an open taxi interaction without starting a fl
     equal(#h.takes, 0)
 end)
 
-test("load migration honors a negative correction over an older reachable route and queue", function()
+test("load migration restores a previously reachable destination and its queue", function()
     local h = harness({ db = {
         version = 2, learned = { [10] = true, [20] = true }, observed = { [20] = false },
         maps = { [1415] = { origins = { [10] = { reachable = { [20] = true } } } } },
@@ -266,9 +266,9 @@ test("load migration honors a negative correction over an older reachable route 
     } })
     equal(h.ns.db.version, 4)
     equal(h.ns.db.observed[10], true)
-    equal(h.ns.db.observed[20], false)
-    equal(h.ns.db.learned[20], false)
-    equal(h.ns.db.queue, nil)
+    equal(h.ns.db.observed[20], true)
+    equal(h.ns.db.learned[20], true)
+    equal(h.ns.db.queue.destinationID, 20)
 end)
 
 test("opening the exact source revalidates the destination's newest slot", function()
@@ -670,16 +670,19 @@ test("journal-verified endpoints queue immediately while remote-only points rema
     equal(reloaded.ns.db.lastDiagnostics.known, 2)
 end)
 
-test("native correction replaces imported knowledge despite all-known remote flags", function()
+test("a verified journal destination can be queued and must still be offered for departure", function()
     local h = harness({ db = { autoDepart = false } })
     h:useRemotePreview({ flightPointsVersion = 2, flightPoints = { origin = true, destination = true } })
     h.live.nodes[2].state = "UNREACHABLE"
     h:event("TAXIMAP_OPENED")
     h:advance(0.1)
     equal(h.ns.db.observed[20], false)
-    equal(h.ns.preview.nodes[2].learned, false)
+    equal(h.ns.preview.nodes[2].learned, true)
     h.ns.Queue(h.ns.preview.nodes[2])
-    equal(h.ns.db.queue, nil)
+    equal(h.ns.db.queue.destinationID, 20)
+    h.ns.Depart()
+    assert(h:said("not reachable"))
+    equal(#h.takes, 0)
     h.live.nodes[2].state = "REACHABLE"
     h:event("TAXI_NODE_STATUS_CHANGED")
     equal(h.ns.db.observed[20], true)

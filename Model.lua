@@ -44,9 +44,7 @@ function Model.InitializeKnowledge(db)
         end
     end
     local function recover(id)
-        if identifier(id) and type(db.observed[id]) ~= "boolean" then
-            db.observed[id] = true
-        end
+        if identifier(id) then db.observed[id] = true end
     end
     for mapID, map in pairs(db.maps) do
         if identifier(mapID) and type(map) == "table" and type(map.origins) == "table" then
@@ -60,10 +58,12 @@ function Model.InitializeKnowledge(db)
             end
         end
     end
-    -- Reconcile both directions before a saved queue is restored. In
-    -- particular, an explicit false must survive older positive snapshots.
+    -- A native offer or a verified journal import confirms discovery. Older
+    -- saves could overwrite that proof when a different origin offered no route.
     for id, known in pairs(db.observed) do
-        if identifier(id) and type(known) == "boolean" then db.learned[id] = known end
+        if identifier(id) and type(known) == "boolean" then
+            db.learned[id] = known or db.importedKnown[id] ~= nil
+        end
     end
     return true
 end
@@ -381,11 +381,12 @@ function Model.RecordSnapshot(db, live, now)
             if node.state == "CURRENT" or node.state == "REACHABLE" then
                 db.learned[node.id] = true
                 db.observed[node.id] = true
-            elseif node.state == "UNREACHABLE" then
-                -- A false observation must be retained, not deleted: an
-                -- incorrect remote positive must not resurrect this point.
-                db.learned[node.id] = false
+            elseif node.state == "UNREACHABLE" and db.observed[node.id] ~= true then
+                -- Unavailable from this origin. Preserve any independent proof
+                -- of discovery, including verified journal imports.
                 db.observed[node.id] = false
+                db.learned[node.id] = type(db.importedKnown) == "table"
+                    and importedKnowledge(db.importedKnown[node.id])
             end
             if node.state == "REACHABLE" then
                 origin.reachable[node.id] = true
