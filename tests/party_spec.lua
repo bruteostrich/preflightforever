@@ -146,16 +146,25 @@ local function party()
         self.now = untilTime
         self:deliver()
     end
-    function server:reloadRecipient()
+    function server:reloadRecipient(setup)
         b = client(self, b.surname, b.guid, b.ns.db)
         a.peer, b.peer = b, a
+        if setup then setup(b) end
         b:start()
         return b
+    end
+    function server:reloadSender()
+        local previous = a
+        a = client(self, previous.surname, previous.guid, previous.ns.db)
+        if self.leader == previous then self.leader = a end
+        a.peer, b.peer = b, a
+        a:start()
+        return a
     end
     return server, a, b
 end
 
-test("a full party reports accepted, declined, out of zone and no response independently", function()
+local function fullParty()
     local s, a, b = party()
     local c = client(s, "Red", "Player-4400-00A00103")
     local d = client(s, "White", "Player-4400-00A00104")
@@ -166,6 +175,125 @@ test("a full party reports accepted, declined, out of zone and no response indep
     d.peer, d.party2, d.party3, d.party4 = a, b, c, silent
     s.extra = { c, d }
     for _, who in ipairs(s.extra) do who.active = true; who:start() end
+    return s, a, b, c, d
+end
+
+-- Both masters are in zones bordering Dun Morogh. The sender is closest to Ironforge, while
+-- the recipient is farther east and would normally depart from Thelsamar.
+local function dunMorogh(who, x)
+    local player = who.preview.player
+    player.zoneMapID, player.mapID, player.worldX = 1426, 1426, x
+    who.other.id, who.other.name, who.other.zoneMapID = 8, "Thelsamar", 1432
+end
+
+local function borderParty()
+    local s, a, b = party()
+    dunMorogh(a, 0)
+    dunMorogh(b, 51)
+    a.ns.Refresh()
+    b.ns.Refresh()
+    equal(a.ns.origin.id, 6)
+    equal(b.ns.origin.id, 8)
+    return s, a, b
+end
+
+test("a sender in Dun Morogh can share nearby Ironforge with a member closer to Thelsamar", function()
+    local s, a, b = borderParty()
+    b.ns.db.observed[14] = true
+    s:share()
+    equal(s:status(), "pending")
+    equal(b.ns.Party.GetInvite().sourceName, "Ironforge")
+    b:respond("accept")
+    equal(s:status(), "queued")
+    equal(b.ns.db.queue.sourceID, 6)
+    equal(b.ns.db.queue.destinationID, 14)
+    equal(b.ns.origin.id, 6)
+    equal(b.ns.departureInfo.mode, "party-flight")
+    b = s:reloadRecipient(function(who) dunMorogh(who, 51) end)
+    equal(b.ns.origin.id, 6)
+    equal(b.ns.departureInfo.mode, "party-flight")
+    a.ns.Cancel()
+    s:deliver()
+    equal(b.ns.db.queue, nil)
+    equal(b.ns.origin.id, 8)
+end)
+
+test("clients on 0.7.0 can still read the original route fields of a border invitation", function()
+    local s = borderParty()
+    local packet = s:share()
+    equal(packet[1], "PreflightF1")
+    assert(#packet[2] <= 96)
+    local map, origin, destination = packet[2]:match("^Q:%d+%.%d+%.%d+:(%d+):(%d+):(%d+)$")
+    equal(map, "1415")
+    equal(origin, "6")
+    equal(destination, "14")
+end)
+
+test("auto-accept across a border includes the sender's zone and the master's zone only", function()
+    local s, a, b, c, d = fullParty()
+    dunMorogh(a, 0)
+    dunMorogh(b, 51)
+    a.ns.Refresh()
+    b.ns.Refresh()
+    -- Red remains in Ironforge. White is in Loch Modan, which also borders Dun Morogh.
+    d.preview.player.mapID, d.preview.player.zoneMapID = 1432, 1432
+    for _, who in ipairs({ b, c, d }) do who.ns.Party.SetMode("all") end
+    s:share()
+    for _, who in ipairs({ b, c }) do
+        equal(who.ns.Party.GetInvite(), nil)
+        equal(who.ns.db.queue.sourceID, 6)
+        equal(who.ns.origin.id, 6)
+        equal(who.ns.departureInfo.mode, "party-flight")
+    end
+    equal(d.ns.Party.GetInvite(), nil)
+    equal(d.ns.db.queue, nil)
+    local statuses = {}
+    for _, row in ipairs(a.ns.Party.GetReport().rows) do statuses[row.key] = row.status end
+    equal(statuses[b.guid], "Accepted")
+    equal(statuses[c.guid], "Accepted")
+    equal(statuses[d.guid], "Out of zone")
+end)
+
+test("a border invitation rechecks the recipient's zone before accepting and granting trust", function()
+    local s, _, b = borderParty()
+    s:share()
+    equal(s:status(), "pending")
+    b.preview.player.mapID, b.preview.player.zoneMapID = 1432, 1432
+    b:respond("always")
+    equal(s:status(), "zone")
+    equal(#b.ns.Party.GetTrusted(), 0)
+    equal(b.ns.db.queue, nil)
+end)
+
+test("moving from the sender's zone into the departure city keeps a border invitation valid", function()
+    local s, _, b = borderParty()
+    s:share()
+    equal(s:status(), "pending")
+    b.preview.player.mapID, b.preview.player.zoneMapID = 1455, 1455
+    b:event("ZONE_CHANGED_NEW_AREA")
+    b:respond("accept")
+    equal(s:status(), "queued")
+    equal(b.ns.db.queue.sourceID, 6)
+end)
+
+test("a queued master that is no longer closest cannot extend an invitation to the sender's zone", function()
+    local s, a, b = borderParty()
+    b.ns.Party.SetMode("all")
+    a.ns.Queue(a.destination)
+    -- Simulate moving while the planner still shows the previous nearest master.
+    a.preview.player.worldX = 51
+    equal(a.ns.origin.id, 6)
+    equal(a.ns.ZoneConnections.FindNearest(a.preview).id, 8)
+    a.ns.Party.Share()
+    s:deliver()
+    equal(s:status(), "zone")
+    equal(a.ns.db.queue.sourceID, 6)
+    equal(b.ns.Party.GetInvite(), nil)
+    equal(b.ns.db.queue, nil)
+end)
+
+test("a full party reports accepted, declined, out of zone and no response independently", function()
+    local s, a, b, c, d = fullParty()
     d.preview.player.zoneMapID = 1426
     -- A continent overlay can place Ironforge in its surrounding zone.
     d.source.zoneMapID = 1426
@@ -416,6 +544,200 @@ test("withdrawing an invitation prevents a stale click from saving trust or a qu
     b.ns.Party.Respond(previous, "always")
     equal(#b.ns.Party.GetTrusted(), 0)
     equal(b.ns.db.queue, nil)
+end)
+
+test("the sender clears accepted and automatic queues plus unanswered invitations together", function()
+    local s, a, b, c, d = fullParty()
+    c.ns.Party.SetMode("all")
+    local personal = assert(d.ns.Queue(d.other))
+    s:share()
+    b:respond("accept")
+    assert(b.ns.db.queue and c.ns.db.queue and d.ns.Party.GetInvite())
+    a.ns.Cancel()
+    s:deliver()
+    equal(a.ns.Party.GetReport(), nil)
+    equal(d.ns.Party.GetInvite(), nil)
+    equal(d.ns.db.queue, personal)
+    for _, who in ipairs({ a, b, c }) do
+        equal(who.ns.db.queue, nil)
+        equal(who.takes, 0)
+    end
+end)
+
+test("a dismissed response panel and expired reply window do not prevent clearing a shared flight", function()
+    local s, a, b = party()
+    b.preview.player.worldX = 51
+    s:share()
+    b:respond("always")
+    a.ns.Party.DismissReport()
+    s:advance(60)
+    equal(a.ns.Party.GetReport(), nil)
+    equal(b.ns.origin.id, 6)
+    a.ns.Cancel()
+    s:deliver()
+    equal(b.ns.db.queue, nil)
+    equal(b.ns.origin.id, b.other.id)
+    equal(#b.ns.Party.GetTrusted(), 1)
+    b:event("TAXIMAP_OPENED")
+    s:advance(1)
+    equal(b.takes, 0)
+end)
+
+test("both clients can reload before the sender clears the accepted flight", function()
+    local s, a, b = party()
+    a.ns.db.observed[14], b.ns.db.observed[14] = true, true
+    s:share()
+    b:respond("accept")
+    a = s:reloadSender()
+    b = s:reloadRecipient()
+    equal(a.ns.db.queue.destinationID, 14)
+    equal(b.ns.db.queue.destinationID, 14)
+    a.ns.Cancel()
+    s:deliver()
+    equal(b.ns.db.queue, nil)
+end)
+
+test("sharing the current queue again keeps the first acceptance linked until clear", function()
+    local s, a, b = party()
+    s:share()
+    b:respond("accept")
+    local accepted = b.ns.db.queue
+    s:advance(3)
+    a.ns.Party.Share()
+    s:deliver()
+    equal(s:status(), "already")
+    equal(b.ns.db.queue, accepted)
+    a.ns.Cancel()
+    s:deliver()
+    equal(b.ns.db.queue, nil)
+end)
+
+test("an independently queued matching route is never cleared by the sender", function()
+    local s, a, b = party()
+    local personal = assert(b.ns.Queue(b.destination))
+    s:share()
+    equal(s:status(), "already")
+    a.ns.Cancel()
+    s:deliver()
+    equal(b.ns.db.queue, personal)
+end)
+
+test("a personal destination selection replaces the shared queue even on the same route", function()
+    for _, point in ipairs({ "destination", "other" }) do
+        local s, a, b = party()
+        s:share()
+        b:respond("accept")
+        local replacement = assert(b.ns.Queue(b[point]))
+        a.ns.Cancel()
+        s:deliver()
+        equal(b.ns.db.queue, replacement)
+    end
+end)
+
+test("only the original sender can clear a recipient's accepted flight", function()
+    local s, a, b = party()
+    s:share()
+    b:respond("accept")
+    local accepted = b.ns.db.queue
+    -- Another current party member cannot replay the same cancellation.
+    b.party2 = { surname = "Red", guid = "Player-4400-00A00103" }
+    a.ns.Cancel()
+    assert(#s.packets > 0)
+    for _, packet in ipairs(s.packets) do
+        b:event("CHAT_MSG_ADDON", packet[1], packet[2], packet[3], "Robin Red")
+    end
+    equal(b.ns.db.queue, accepted)
+    s:deliver()
+    equal(b.ns.db.queue, nil)
+end)
+
+test("a delayed cancellation cannot clear a later acceptance of the same route", function()
+    local s, a, b = party()
+    s:share()
+    b:respond("accept")
+    a.ns.Cancel()
+    local old = s.packets
+    assert(#old > 0)
+    s.packets = {}
+    b.ns.Cancel()
+    s:advance(3)
+    s:share()
+    b:respond("accept")
+    local latest = assert(b.ns.db.queue)
+    for _, packet in ipairs(old) do b:event("CHAT_MSG_ADDON", unpack(packet)) end
+    equal(b.ns.db.queue, latest)
+end)
+
+test("an invitation that arrives after its cancellation cannot auto-queue a flight", function()
+    local s, a, b = party()
+    b.ns.Party.SetMode("all")
+    a.ns.Queue(a.destination)
+    a.ns.Party.Share()
+    local delayed = assert(table.remove(s.packets, 1))
+    a.ns.Cancel()
+    s:deliver()
+    b:event("CHAT_MSG_ADDON", unpack(delayed))
+    equal(b.ns.db.queue, nil)
+    equal(b.ns.Party.GetInvite(), nil)
+end)
+
+test("clearing a shared flight leaves another sender's pending replacement available", function()
+    local s, a, b, c, d = fullParty()
+    s:share()
+    b:respond("accept")
+    c:respond("decline")
+    d:respond("decline")
+    c.ns.Queue(c.other)
+    c.ns.Party.Share()
+    s:deliver()
+    local offer = assert(b.ns.Party.GetInvite())
+    local token = offer.token
+    equal(offer.replace, true)
+    equal(offer.destinationName, c.other.name)
+    a.ns.Cancel()
+    s:deliver()
+    equal(b.ns.db.queue, nil)
+    equal(b.ns.Party.GetInvite().token, token)
+    equal(b.ns.Party.GetInvite().replace, false)
+    b:respond("accept")
+    equal(b.ns.db.queue.destinationID, c.other.id)
+    equal(b.ns.db.queue.sourceID, c.source.id)
+end)
+
+test("one recipient can opt out without canceling anyone else's flight", function()
+    local s, a, b, c, d = fullParty()
+    s:share()
+    b:respond("accept")
+    c:respond("accept")
+    local original, other = assert(a.ns.db.queue), assert(c.ns.db.queue)
+    b.ns.Cancel()
+    s:deliver()
+    equal(b.ns.db.queue, nil)
+    equal(a.ns.db.queue, original)
+    equal(c.ns.db.queue, other)
+    assert(d.ns.Party.GetInvite())
+    local statuses = {}
+    for _, row in ipairs(a.ns.Party.GetReport().rows) do statuses[row.key] = row.status end
+    equal(statuses[b.guid], "Cleared")
+    equal(statuses[c.guid], "Accepted")
+end)
+
+test("a sender clearing the queue cannot interrupt a departure already submitted to WoW", function()
+    local s, a, b = party()
+    s:share()
+    b:respond("accept")
+    b:event("TAXIMAP_OPENED")
+    s:advance(0.15)
+    equal(b.takes, 1)
+    local pending = assert(b.ns.attempt)
+    a.ns.Cancel()
+    s:deliver()
+    equal(b.ns.attempt, pending)
+    b.context.onTaxi = true
+    s:advance(1)
+    equal(b.ns.attempt, nil)
+    equal(b.ns.db.queue, nil)
+    equal(b.takes, 1)
 end)
 
 test("requests off takes priority over an always-trusted sender", function()

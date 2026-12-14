@@ -77,7 +77,7 @@ local function updateCountdown(frame)
 end
 
 local function createInvite()
-    local frame = panel("PreflightPartyInvite", "Party flight request", 480, 278)
+    local frame = panel("PreflightPartyInvite", "Party flight request", 480, 302)
     frame:SetPoint("CENTER", UIParent, "CENTER")
     frame.timer = line(frame, 15, grey, 380, 15, 80, 24, "RIGHT")
     frame.sender = line(frame, 15, white, 20, 42, 440, 22)
@@ -88,7 +88,9 @@ local function createInvite()
     actionButton(frame, "Decline", "decline", 244, 139)
     actionButton(frame, "Trust for Party", "party", 20, 176)
     actionButton(frame, "Always Trust", "always", 244, 176)
-    line(frame, 13, grey, 20, 210, 440, 52):SetText(
+    line(frame, 13, white, 20, 210, 440, 22):SetText(
+        "The sender can clear this shared flight before you depart.")
+    line(frame, 13, grey, 20, 233, 440, 52):SetText(
         "Trust also accepts future requests from this player. Party trust ends when either leaves the party or you reload or log out. Remove permanent trust in Settings.")
     frame:SetScript("OnUpdate", updateCountdown)
     return frame

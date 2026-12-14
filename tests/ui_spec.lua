@@ -497,6 +497,23 @@ test("Queue Party shares only on explicit click and makes room in the queue row"
     equal(share:IsShown(), false)
 end)
 
+test("clear tooltips explain whether clearing also affects the party", function()
+    local h = partyHarness()
+    h:preview()
+    h:click(h:rows()[1])
+    local clear = h:button("Clear queue")
+    h.ns.db.queue.partyShare = "123"
+    for _, item in ipairs({ clear, h.launcher }) do
+        item.scripts.OnEnter(item)
+        assert(h:tooltipHas("Also clears this flight for party members"))
+        item.scripts.OnLeave(item)
+    end
+    h.ns.db.queue.partyShare, h.ns.db.queue.partyAccepted = nil, "123"
+    clear.scripts.OnEnter(clear)
+    assert(h:tooltipHas("Only clears your flight"))
+    clear.scripts.OnLeave(clear)
+end)
+
 test("the accepted party flight labels its departure in the header and on hover", function()
     local h = partyHarness()
     h:preview()

@@ -47,13 +47,19 @@ Bundled flight-route data matches client build **1.60.1.71091**. After upgrading
 
 Choose a destination, then click **Queue Party** beside the queued route. Preflight sends the invitation through WoW's addon channel. Each participating player needs Preflight Forever 0.7.0 or later in a regular party. The response panel shows each member's reply. **Accepted** means the flight was queued. **No response** after 30 seconds can mean the player missed the invitation, has an older version, or lacks the addon.
 
-Everyone uses the sender's exact departure and destination. For example, an Ironforge → Southshore invitation skips a party member in Dun Morogh outside Ironforge, even if they trust the sender. The sender sees **Out of zone**. Each recipient must know the destination. Once accepted, the green pin and route preview use the **Party departure** while you're in its zone. When you visit that master, Preflight checks the live route and fare and respects your Auto-depart setting and Shift override.
+Everyone uses the sender's exact departure and destination. Members in the flight master's zone can join. **With 0.7.2 or later on both sides, members in the sender's zone can also join if the shared master is the sender's closest when they click Queue Party.** For example, if you're in Dun Morogh and Ironforge is your closest departure, players in both Dun Morogh and Ironforge can queue the flight. Players elsewhere show as **Out of zone**, even if they trust you.
+
+Each recipient must know the destination. Once accepted, the green pin and route preview use the **Party departure** in both eligible zones, even if another master is closer to the recipient. When you visit the shared master, Preflight checks the live route and fare and respects your Auto-depart setting and Shift override.
 
 - **Accept** queues this one flight. **Decline** dismisses the invitation.
 - **Trust for Party** also accepts future requests from that player until either of you leaves the party or you reload or log out.
 - **Always Trust** also remembers that player across sessions. Trust applies while grouped. Use **Trusted players** in `/pf options` to revoke either type of trust.
 
-By default Preflight asks before queueing flights from other players. In `/pf options` you can also auto-accept from the party leader or anyone in your party, or turn requests off for everyone. You always get a choice before replacing a different queue. Clearing or changing the sender's queue withdraws unanswered invitations. Each accepted flight belongs to the recipient and can be cleared with `/pf clear`.
+By default Preflight asks before queueing flights from other players. In `/pf options` you can also auto-accept from the party leader or anyone in your party, or turn requests off for everyone. You always get a choice before replacing a different queue.
+
+**Canceling a shared flight requires 0.7.1 or later on both sides.** If you shared the flight, **Clear queue**, right-clicking the floating button, and `/pf clear` all withdraw invitations and clear that flight for party members who accepted it. This works after the 30-second reply window and after a UI reload. Members must still be in your party and online to receive the cancellation.
+
+If you accepted the flight, you can clear your own queue independently. The sender sees **Cleared** in the response panel. Personal queues (even for the same route), replacements, and flights already departing stay untouched. Choosing a new destination instead of clearing withdraws unanswered invitations and leaves accepted queues alone.
 
 ## Display size and ElvUI
 

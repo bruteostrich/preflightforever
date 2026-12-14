@@ -22,7 +22,7 @@ end
 
 local function partySettings(content, text)
     text(546, "Party flight requests", "GameFontNormalLarge")
-    local instructions = text(572, "You use the sender's flight master. Requests only appear in that master's zone. You always confirm before replacing a different flight.")
+    local instructions = text(572, "You can join from the flight master's zone or from the sender's zone if that master is their closest. You always confirm before replacing a different flight.")
     local choices, rows = {}, {}
     local function choice(mode, caption)
         local control = CreateFrame("CheckButton", nil, content, "UIRadioButtonTemplate")

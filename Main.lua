@@ -2,7 +2,7 @@ local addonName, ns = ...
 local M, A = ns.Model, ns.API
 local events = CreateFrame("Frame")
 ns.events = events
-ns.version = "0.7.0"
+ns.version = "0.7.2"
 local session = 0
 
 function ns.Print(message)
@@ -72,6 +72,7 @@ end
 
 function ns.Cancel()
     if not ns.db or not ns.db.queue then return end
+    if ns.Party then ns.Party.ClearQueue(ns.db.queue) end
     ns.db.queue, ns.attempt = nil, nil
     if ns.Party then ns.Party.QueueChanged() end
     ns.Print("Queued flight cleared.")
@@ -81,17 +82,17 @@ end
 function ns.Queue(destination)
     if not ns.preview or not ns.origin then return end
     return ns.QueueFrom(ns.origin, destination, ns.preview.mapID,
-        ns.departureInfo and ns.departureInfo.mode == "party-flight")
+        ns.departureInfo and ns.departureInfo.mode == "party-flight", ns.db.queue and ns.db.queue.partyZone)
 end
 
 -- A party flight is bound to the sender's master, even if we are closer
 -- to a different one. Both paths use local, verified flight point data.
-function ns.QueueFrom(source, destination, mapID, partyFlight)
+function ns.QueueFrom(source, destination, mapID, partyFlight, partyZone)
     local allowed, problem = M.CanPlan(source, destination)
     if not allowed then ns.Print(problem); return end
     local queue, reason = M.NewQueue(source, destination, mapID, time())
     if not queue then ns.Print(reason); return end
-    if partyFlight then queue.partyFlight = true end
+    if partyFlight then queue.partyFlight, queue.partyZone = true, partyZone end
     ns.db.queue, ns.attempt = queue, nil
     if ns.Party then ns.Party.QueueChanged() end
     ns.Print("Queued " .. queue.destinationName .. " from " .. queue.sourceName .. ".")
@@ -188,6 +189,7 @@ local function onEvent(_, event, arg)
             ns.db.queue = M.NewQueue({ id = savedQueue.sourceID, name = savedQueue.sourceName },
                 { id = savedQueue.destinationID, name = savedQueue.destinationName }, savedQueue.mapID, savedQueue.createdAt)
             if ns.db.queue and savedQueue.partyFlight == true then ns.db.queue.partyFlight = true end
+            if ns.db.queue and ns.Party then ns.Party.RestoreQueue(ns.db.queue, savedQueue) end
         end
         if ns.Tracker then ns.Tracker.Init(ns.db) end
         if ns.Party then ns.Party.Init() end

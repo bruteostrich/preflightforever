@@ -1,5 +1,23 @@
 # Preflight Forever changelog
 
+## 0.7.2
+
+**Update everyone in your party to 0.7.2 and type `/reload` before sharing a flight** to use both fixes.
+
+### Queue Party across zone borders
+
+If your closest flight master is across a zone border, **Queue Party** now includes players in your zone as well as the flight master's zone. For example, if you're in Dun Morogh and Ironforge is your closest departure, players in both Dun Morogh and Ironforge can join. Players elsewhere still show as **Out of zone**.
+
+Preflight checks your closest flight master when you click **Queue Party**. Everyone who accepts sees the same green departure pin and route preview in both zones, even if another flight master is closer to them.
+
+### Clear a shared flight
+
+- **If you shared the flight**, **Clear queue** now withdraws pending invitations and clears that flight for party members who accepted it manually or automatically. This works even after the 30-second reply window closes. Members must still be online and in your party to receive the cancellation.
+- **If you joined the flight**, clearing your queue lets you opt out. The sender sees **Cleared** beside your name, and everyone else keeps their flight.
+- Right-clicking the floating button or typing `/pf clear` works the same way. Personal queues, replacement flights, and departures already underway stay untouched.
+
+To change the destination for everyone, clear the shared flight first, then queue and share the new one. Simply picking a different destination only withdraws unanswered invitations.
+
 ## 0.7.0
 
 ### Queue a flight with your party

@@ -51,6 +51,14 @@ local function button(parent, text, width, action)
     return b
 end
 
+local function addClearHint(queue)
+    if queue and queue.partyShare and ns.Party.IsGrouped() then
+        GameTooltip:AddLine("Also clears this flight for party members who accepted it and haven't departed.", 1, 0.82, 0.3, true)
+    elseif queue and queue.partyAccepted then
+        GameTooltip:AddLine("Only clears your flight. The rest of the party keeps theirs.", 1, 1, 1, true)
+    end
+end
+
 local function screenMetrics()
     local width, height, scale = UIParent:GetWidth(), UIParent:GetHeight(), UIParent:GetEffectiveScale()
     local physicalWidth, physicalHeight
@@ -845,6 +853,7 @@ function UI.Init()
         GameTooltip:AddLine(queue and (queue.sourceName .. " > " .. queue.destinationName) or "Plan your next flight.", 1, 1, 1, true)
         GameTooltip:AddLine("Left-click: planner  |  Drag: move", 0.7, 0.73, 0.79)
         GameTooltip:AddLine("Right-click: clear queued flight", 0.7, 0.73, 0.79)
+        addClearHint(queue)
         GameTooltip:Show()
     end)
     launcher:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -987,6 +996,16 @@ function UI.Init()
     autoCheck:SetScript("OnLeave", function() GameTooltip:Hide() end)
     cancel = button(window, "Clear queue", 110, ns.Cancel)
     cancel:SetPoint("BOTTOMRIGHT", -158, 10)
+    cancel:SetScript("OnEnter", function(self)
+        local queue = ns.db.queue
+        if not queue then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Clear queue")
+        GameTooltip:AddLine(queue.sourceName .. " > " .. queue.destinationName, 1, 1, 1, true)
+        addClearHint(queue)
+        GameTooltip:Show()
+    end)
+    cancel:SetScript("OnLeave", function() GameTooltip:Hide() end)
     depart = button(window, "Depart now", 130, ns.Depart)
     depart:SetPoint("BOTTOMRIGHT", -20, 10)
     settingsButton = button(window, "Settings", 92, function() if ns.Options then ns.Options.Open() end end)
