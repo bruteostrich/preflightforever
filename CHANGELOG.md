@@ -1,5 +1,26 @@
 # Preflight Forever changelog
 
+## 0.7.5
+
+**Update everyone in your party to 0.7.5 and type `/reload`.** Raid support and the **Not offered** status need 0.7.5 on both sides.
+
+### Fixes
+
+- **Raids no longer strand shared flights.** If your party becomes a raid, accepted flights still depart and the sender can still clear them. Previously they waited forever for the party roster, and every NPC conversation printed a message about it. New invitations still need a regular party.
+- **Unverified flights no longer wait forever.** If the queued master's flight map doesn't list the destination, usually because your character hasn't discovered it, Preflight clears the queue instead of repeating the same message on every visit.
+- **Slow logins keep shared flights.** Preflight now waits up to 10 seconds for your group to load after logging in, instead of half a second. Departure stays paused until the sender is confirmed.
+- **The sender's panel stays accurate.** Picking a different destination or accepting another player's flight now shows **Cleared** to the sender, just like clearing your queue.
+
+### Clearer party flights
+
+- If you can't join a shared flight, chat explains why, for example combat, flying, or being in the wrong zone. Previously the invitation could vanish without a word, or never appear.
+- Automatically accepted flights name the sender and the setting that accepted them, with a reminder that **Clear queue** opts out.
+- The response panel names the zones that can join. If your own zone is left out because the queued master isn't your closest, chat tells you.
+- If nobody can hold your shared flight (everyone declined or was out of zone, for example), choosing another route no longer asks whether to update the party.
+- Invitations warn when accepting would leave people on a flight you shared.
+- If you answer a change prompt while a flight map is open, Preflight opens the planner and asks you to click **Depart now** instead of doing nothing.
+- When the flight master refuses an unverified flight, the sender sees **Not offered** instead of **Cleared**.
+
 ## 0.7.4
 
 **Update everyone in your party to 0.7.4 and type `/reload` to get all five fixes.**

@@ -71,7 +71,8 @@ local function client(server, surname, guid, saved)
             RegisterAddonMessagePrefix = function(prefix) c.prefix = prefix; return 0 end,
             SendAddonMessage = function(prefix, body, channel)
                 equal(prefix, c.prefix)
-                equal(channel, "PARTY")
+                -- Shared flights stay linked after the party becomes a raid.
+                equal(channel, server.raid and "RAID" or "PARTY")
                 if c.sendError and (not c.failPrefix or body:sub(1, 2) == c.failPrefix) then return c.sendError end
                 table.insert(server.packets, { prefix, body, channel, "Robin " .. c.surname })
                 return 0
@@ -92,6 +93,11 @@ local function client(server, surname, guid, saved)
         env.DEFAULT_CHAT_FRAME = { AddMessage = function(_, text) messages[#messages + 1] = text end }
         env.SlashCmdList.PREFLIGHT("debug")
         return table.concat(messages, "\n")
+    end
+    function c:listen()
+        local messages = {}
+        env.DEFAULT_CHAT_FRAME = { AddMessage = function(_, text) messages[#messages + 1] = text end }
+        return messages
     end
     function c:event(event, ...)
         for _, f in ipairs(self.frames) do
@@ -168,11 +174,12 @@ local function party(setupAPI)
         b:start(setupAPI)
         return b
     end
-    function server:reloadSender()
+    function server:reloadSender(setup)
         local previous = a
         a = client(self, previous.surname, previous.guid, previous.ns.db)
         if self.leader == previous then self.leader = a end
         a.peer, b.peer = b, a
+        if setup then setup(a) end
         a:start(setupAPI)
         return a
     end
@@ -300,7 +307,7 @@ test("an explicit rejection at Darkshire clears the unverified queue without tak
     equal(b.takes, 0)
     equal(b.ns.db.queue, nil)
     equal(b.ns.db.observed[2], false)
-    equal(a.ns.Party.GetReport().rows[1].status, "Cleared")
+    equal(a.ns.Party.GetReport().rows[1].status, "Not offered")
 end)
 
 test("verification at Darkshire still respects fare, Shift and manual departure", function()
@@ -365,7 +372,7 @@ test("after reload only Darkshire can verify the pending flight despite another 
         openDarkshire(s, b, elsewhere == 1 and 2 or 1)
         equal(b.ns.db.queue, nil)
         equal(b.takes, elsewhere == 1 and 0 or 1)
-        equal(s:status(), elsewhere == 1 and "cleared" or "queued")
+        equal(s:status(), elsewhere == 1 and "rejected" or "queued")
     end
 end)
 
@@ -884,6 +891,12 @@ test("reconnecting without the original party cannot auto-depart a previously ac
     b:respond("accept")
     b = s:reloadRecipient(function(who) who.peer = nil end)
     s:advance(1)
+    b:event("TAXIMAP_OPENED")
+    s:advance(1)
+    b:event("TAXIMAP_CLOSED")
+    equal(b.takes, 0)
+    equal(b.ns.Party.GetChange(), nil)
+    s:advance(9)
     equal(b.ns.db.queue, nil)
     equal(b.ns.Party.GetChange().kind, "left")
     b.ns.Cancel()
@@ -1421,6 +1434,352 @@ test("a throttled share preserves the personal queue and reports no invitations"
     equal(#s.packets, 0)
     equal(a.ns.Party.GetReport(), nil)
     equal(a.ns.db.queue.destinationID, 14)
+end)
+
+local function said(messages, text)
+    for _, message in ipairs(messages) do
+        if message:find(text, 1, true) then return true end
+    end
+    return false
+end
+
+local function statusOf(sender, name)
+    for _, row in ipairs(assert(sender.ns.Party.GetReport(), "missing sender report").rows) do
+        if row.name == name then return row.code end
+    end
+end
+
+local function toRaid(s, ...)
+    local members = { ... }
+    s.raid = true
+    for _, who in ipairs(members) do
+        for i, other in ipairs(members) do who["raid" .. i] = other end
+    end
+    for _, who in ipairs(members) do who:event("GROUP_ROSTER_UPDATE") end
+end
+
+local function zoneNames(...)
+    local names = { [1426] = "Dun Morogh", [1432] = "Loch Modan", [1455] = "Ironforge" }
+    for _, who in ipairs({ ... }) do
+        who.ns.API.MapName = function(id) return names[id] end
+    end
+end
+
+test("a party converted to a raid keeps an accepted flight departable", function()
+    local s, a, b = party()
+    s:share()
+    b:respond("party")
+    toRaid(s, a, b)
+    equal(a.ns.Party.IsGrouped(), false)
+    equal(a.ns.Party.InGroup(), true)
+    equal(s:status(), "queued")
+    equal(#b.ns.Party.GetTrusted(), 1)
+    b:event("TAXIMAP_OPENED")
+    s:advance(1)
+    equal(b.takes, 1)
+end)
+
+test("in a raid the sender still clears accepted flights and sees opt-outs", function()
+    local s, a, b = party()
+    s:share()
+    b:respond("accept")
+    toRaid(s, a, b)
+    b.ns.Queue(b.other)
+    equal(s.packets[1][3], "RAID")
+    s:deliver()
+    equal(s:status(), "cleared")
+    s, a, b = party()
+    s:share()
+    b:respond("accept")
+    toRaid(s, a, b)
+    a.ns.Cancel()
+    equal(s.packets[1][3], "RAID")
+    s:deliver()
+    equal(b.ns.db.queue, nil)
+end)
+
+test("raids never deliver party invitations, even to auto-accepting members", function()
+    local s, a, b = party()
+    b.ns.Party.SetMode("all")
+    a.ns.Queue(a.destination)
+    a.ns.Party.Share()
+    local packet = table.remove(s.packets, 1)
+    toRaid(s, a, b)
+    b:event("CHAT_MSG_ADDON", packet[1], packet[2], "RAID", packet[4])
+    b:event("CHAT_MSG_ADDON", unpack(packet))
+    equal(b.ns.db.queue, nil)
+    equal(b.ns.Party.GetInvite(), nil)
+    a.ns.Party.Share()
+    equal(#s.packets, 0)
+end)
+
+test("Update party in a raid explains itself and keeps everyone's flight", function()
+    local s, a, b = party()
+    s:share()
+    b:respond("accept")
+    toRaid(s, a, b)
+    local chat = a:listen()
+    a.ns.Queue(a.other)
+    local choice = assert(a.ns.Party.GetChange())
+    a.ns.Party.RespondChange(choice.token, "update")
+    equal(#s.packets, 0)
+    assert(said(chat, "Queue Party works only in a party, not a raid."))
+    equal(a.ns.db.queue.destinationID, 14)
+    equal(a.ns.Party.GetChange(), choice)
+    a.ns.Party.RespondChange(choice.token, "personal")
+    s:deliver()
+    equal(a.ns.db.queue.destinationID, a.other.id)
+    equal(b.ns.db.queue.destinationID, 14)
+end)
+
+test("talking to other NPCs never prints the roster wait", function()
+    local s, a, b = party()
+    s:share()
+    b:respond("accept")
+    b.peer = { surname = a.surname }
+    b:event("GROUP_ROSTER_UPDATE")
+    local chat = b:listen()
+    b.ns.API.OpenTaxiGossip = function() b.gossip = true end
+    b:event("GOSSIP_SHOW")
+    equal(#chat, 0)
+    equal(b.gossip, nil)
+    b:event("TAXIMAP_OPENED")
+    s:advance(1)
+    assert(said(chat, "Waiting for your group roster."))
+    equal(b.takes, 0)
+end)
+
+test("an unverified flight clears when the queued master's full map leaves out the destination", function()
+    local s, a, b = stranglethornParty()
+    s:share()
+    b:respond("accept")
+    local chat = b:listen()
+    local stormwind = table.remove(b.taxiNodes, 3)
+    b.zone = 1431
+    b.taxiNodes[1].state, b.taxiNodes[2].state = 1, 0
+    b:event("ZONE_CHANGED_NEW_AREA")
+    b:event("TAXIMAP_OPENED")
+    -- Hold delivery to check the order: 0.7.4 senders ignore N and read D.
+    local deliver = s.deliver
+    s.deliver = function() end
+    s:advance(0.2)
+    s.deliver = deliver
+    table.insert(b.taxiNodes, stormwind)
+    equal(b.takes, 0)
+    equal(b.ns.db.queue, nil)
+    assert(said(chat, "doesn't list Stormwind"))
+    equal(s.packets[1][2]:sub(1, 2), "N:")
+    equal(s.packets[2][2]:sub(1, 2), "D:")
+    a:event("CHAT_MSG_ADDON", unpack(s.packets[2]))
+    equal(s:status(), "cleared")
+    s:deliver()
+    equal(s:status(), "cleared")
+    s, a, b = stranglethornParty()
+    s:share()
+    b:respond("accept")
+    stormwind = table.remove(b.taxiNodes, 3)
+    b.zone = 1431
+    b.taxiNodes[1].state, b.taxiNodes[2].state = 1, 0
+    b:event("ZONE_CHANGED_NEW_AREA")
+    b:event("TAXIMAP_OPENED")
+    s:advance(0.2)
+    table.insert(b.taxiNodes, stormwind)
+    equal(s:status(), "rejected")
+    equal(a.ns.Party.GetReport().rows[1].status, "Not offered")
+end)
+
+test("a partly unreadable flight map never counts as leaving out the destination", function()
+    local s, _, b = stranglethornParty()
+    s:share()
+    b:respond("accept")
+    b.taxiNodes[3].slotIndex = nil
+    openDarkshire(s, b, 1)
+    equal(b.takes, 0)
+    equal(b.ns.db.queue.pendingVerification, true)
+end)
+
+test("a roster that loads seconds after login keeps both sides of the shared flight", function()
+    local s, a, b = party()
+    a.ns.db.observed[14], b.ns.db.observed[14] = true, true
+    s:share()
+    b:respond("accept")
+    b = s:reloadRecipient(function(who) who.peer = nil end)
+    a = s:reloadSender(function(who) who.peer = nil end)
+    b.peer = nil
+    s:advance(4)
+    assert(a.ns.db.queue.partyShare)
+    equal(b.ns.Party.GetChange(), nil)
+    b:event("TAXIMAP_OPENED")
+    s:advance(1)
+    b:event("TAXIMAP_CLOSED")
+    equal(b.takes, 0)
+    a.peer, b.peer = b, a
+    a:event("GROUP_ROSTER_UPDATE")
+    b:event("GROUP_ROSTER_UPDATE")
+    s:advance(10)
+    equal(b.ns.Party.GetChange(), nil)
+    equal(b.ns.db.queue.partySender, a.guid)
+    a.ns.Cancel()
+    s:deliver()
+    equal(b.ns.db.queue, nil)
+end)
+
+test("leaving an accepted flight for another destination or invitation updates the sender", function()
+    local s, a, b = party()
+    s:share()
+    b:respond("accept")
+    b.ns.Queue(b.other)
+    s:deliver()
+    equal(s:status(), "cleared")
+    local c
+    s, a, b, c = fullParty()
+    s:share()
+    b:respond("accept")
+    c.ns.Queue(c.other)
+    c.ns.Party.Share()
+    s:deliver()
+    b:respond("accept")
+    equal(b.ns.db.queue.partySender, c.guid)
+    equal(statusOf(a, "Robin Blue"), "cleared")
+end)
+
+test("an invitation warns when accepting leaves people on the flight you shared", function()
+    local s, a, b, c = fullParty()
+    s:share()
+    c:respond("accept")
+    b:respond("decline")
+    b.ns.Queue(b.other)
+    b.ns.Party.Share()
+    s:deliver()
+    local offer = assert(a.ns.Party.GetInvite())
+    equal(offer.replace, true)
+    equal(offer.replacesShare, true)
+    a:respond("accept")
+    equal(a.ns.db.queue.partySender, b.guid)
+    equal(c.ns.db.queue.partySender, a.guid)
+    s, a, b = party()
+    s:share()
+    b:respond("decline")
+    b.ns.Queue(b.other)
+    b.ns.Party.Share()
+    s:deliver()
+    equal(a.ns.Party.GetInvite().replace, true)
+    equal(a.ns.Party.GetInvite().replacesShare, false)
+end)
+
+test("a failed acceptance or a missed invitation tells the recipient why", function()
+    local s, a, b = party()
+    local chat = b:listen()
+    s:share()
+    b.context.inCombat = true
+    b:respond("accept")
+    equal(s:status(), "busy")
+    assert(said(chat, "Couldn't join Robin Green's flight: you're in combat."))
+    s:advance(31)
+    s:share()
+    equal(b.ns.Party.GetInvite(), nil)
+    assert(said(chat, "Robin Green shared a flight to Southshore, but you can't join: you're in combat."))
+    b.context.inCombat = false
+    s:advance(31)
+    zoneNames(a, b)
+    s:share()
+    assert(b.ns.Party.GetInvite())
+    b.preview.player.zoneMapID = 1426
+    b:event("ZONE_CHANGED_NEW_AREA")
+    equal(b.ns.Party.GetInvite(), nil)
+    assert(said(chat, "Couldn't join Robin Green's flight: you're not in Ironforge."))
+    equal(b.ns.db.queue, nil)
+end)
+
+test("changing a shared flight that nobody can hold skips the party choice", function()
+    local s, a, b = party()
+    s:share()
+    b:respond("decline")
+    a.ns.Queue(a.other)
+    equal(a.ns.Party.GetChange(), nil)
+    equal(a.ns.db.queue.destinationID, a.other.id)
+    equal(a.ns.db.queue.partyShare, nil)
+    equal(a.ns.Party.GetReport(), nil)
+    -- Silence can hide a late acceptance.
+    s, a = party()
+    s:share()
+    s:advance(31)
+    equal(s:status(), "timeout")
+    a.ns.Queue(a.other)
+    equal(a.ns.Party.GetChange().kind, "replace")
+    -- After a reload there is no report to rule anyone out.
+    s, a, b = party()
+    a.ns.db.observed[14] = true
+    s:share()
+    b:respond("decline")
+    a = s:reloadSender()
+    a.ns.Queue(a.other)
+    equal(a.ns.Party.GetChange().kind, "replace")
+end)
+
+test("automatic and manual acceptances name the sender and why", function()
+    for mode, reason in pairs({ all = "you auto-accept from your party", leader = "you auto-accept from the party leader" }) do
+        local s, _, b = party()
+        b.ns.Party.SetMode(mode)
+        local chat = b:listen()
+        s:share()
+        assert(said(chat, "Robin Green queued a flight for you: Ironforge > Southshore (" .. reason
+            .. "). Clear queue to opt out."))
+    end
+    local s, _, b = party()
+    local chat = b:listen()
+    s:share()
+    b:respond("party")
+    assert(said(chat, "Joined Robin Green's flight: Ironforge > Southshore."))
+    b.ns.Cancel()
+    s:advance(31)
+    s:share()
+    assert(said(chat, "Robin Green queued a flight for you: Ironforge > Southshore (you trust them)."))
+end)
+
+test("deciding a shared change at an open flight map offers Depart now without launching", function()
+    for _, action in ipairs({ "personal", "cancel" }) do
+        local s, a, b = party()
+        s:share()
+        b:respond("accept")
+        a.ns.API.GetLive = function() return { mapID = 1415, sourceID = 6, nodes = {
+            { id = 6, name = "Ironforge", state = "CURRENT", slot = 1 },
+            { id = 14, name = "Southshore", state = "REACHABLE", slot = 2, cost = 100 },
+            { id = 99, name = "Other master", state = "REACHABLE", slot = 3, cost = 100 },
+        } } end
+        local chat = a:listen()
+        a.ns.Queue(a.other)
+        a:event("TAXIMAP_OPENED")
+        s:advance(1)
+        equal(a.takes, 0)
+        a.ns.Party.RespondChange(a.ns.Party.GetChange().token, action)
+        s:advance(1)
+        equal(a.takes, 0)
+        assert(said(chat, "Your queued flight is ready. Click Depart now to take it."))
+        a.ns.Depart()
+        equal(a.takes, 1)
+    end
+end)
+
+test("the sender sees where members can join and why their own zone is left out", function()
+    local s, a, b = borderParty()
+    zoneNames(a, b)
+    local chat = a:listen()
+    b.ns.db.observed[14] = true
+    s:share()
+    equal(a.ns.Party.GetReport().zones, "Ironforge or Dun Morogh")
+    equal(said(chat, "Only party members"), false)
+    s, a, b = borderParty()
+    zoneNames(a, b)
+    local senderChat, recipientChat = a:listen(), b:listen()
+    a.ns.Queue(a.destination)
+    a.preview.player.worldX = 51
+    a.ns.Party.Share()
+    s:deliver()
+    equal(s:status(), "zone")
+    equal(a.ns.Party.GetReport().zones, "Ironforge")
+    assert(said(senderChat, "Only party members in Ironforge can join, because Ironforge isn't your closest flight master."))
+    assert(said(recipientChat, "Robin Green shared a flight to Southshore, but you can't join: you're not in Ironforge."))
 end)
 
 print(string.format("%d party invitation tests passed", passed))

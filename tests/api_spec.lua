@@ -696,6 +696,30 @@ test("client build identity is available for native route freshness", function()
     equal(A.GetBuildKey(), nil)
 end)
 
+test("only a fully read native flight map is marked complete", function()
+    equal(assert(A.GetLive()).complete, true)
+    -- Retired points are hidden on purpose and never make a map partial.
+    names[3], kinds[3] = "Old cached name", "DISTANT"
+    live[3] = { nodeID = 3207, name = names[3], slotIndex = 3, state = 2, position = vector(0.25, 0.3) }
+    equal(assert(A.GetLive()).complete, true)
+    live[3] = { nodeID = 77, name = "Unreadable", state = 2, position = vector(0.25, 0.3) }
+    equal(assert(A.GetLive()).complete, false)
+    live[3] = { nodeID = 77, name = "Renamed", slotIndex = 3, state = 2, position = vector(0.25, 0.3) }
+    equal(assert(A.GetLive()).complete, false)
+    live[3] = nil
+    names[3], kinds[3] = nil, nil
+    C_TaxiMap.GetAllTaxiNodes = function() return {} end
+    local legacy = A.GetLive()
+    equal(legacy and legacy.complete, false)
+end)
+
+test("zone names come from the client map and never from invalid IDs", function()
+    equal(A.MapName(1421), "Zone")
+    equal(A.MapName(9999), nil)
+    equal(A.MapName(0), nil)
+    equal(A.MapName("1421"), nil)
+end)
+
 for _, entry in ipairs(tests) do
     reset()
     local ok, reason = pcall(entry[2])

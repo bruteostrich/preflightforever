@@ -453,6 +453,7 @@ local function partyHarness()
     GetTime = function() return h.now end
     h.ns.Party = {
         IsGrouped = function() return h.grouped end,
+        InGroup = function() return h.grouped or h.raid == true end,
         Share = function() h.shares = h.shares + 1 end,
         GetInvite = function() return h.invite end,
         GetReport = function() return h.report end,
@@ -1710,6 +1711,62 @@ test("hiding during resize stops sizing and allows later scale changes", functio
     h.ns.UI.Show()
     near(h.window:GetScale(), 1.25)
     equal(h.window.points[1][1], "CENTER")
+end)
+
+test("party invites stack only the warnings that apply above the actions", function()
+    local h = partyHarness()
+    local function top(widget) return -widget.points[1][3] end
+    h.invite = { token = "first", sender = "Traveler", sourceName = "Darkshire, Duskwood",
+        destinationName = "Stormwind", expires = 130, replace = true, pendingVerification = true, replacesShare = true }
+    h.ns.UI.UpdateParty()
+    local dialog = h.names.PreflightPartyInvite
+    equal(dialog.shared:IsShown(), true)
+    equal(dialog.shared:GetText(), "Anyone who joined the flight you shared keeps it.")
+    equal(top(dialog.verification), 118)
+    equal(top(dialog.shared), 136)
+    assert(top(dialog.shared) + dialog.shared:GetHeight() < top(h:button("Accept")))
+    local tall = dialog:GetHeight()
+    h.invite = { token = "second", sender = "Traveler", sourceName = "Ironforge", destinationName = "Southshore",
+        expires = 130, replace = true, replacesShare = true }
+    h.ns.UI.UpdateParty()
+    equal(dialog.verification:IsShown(), false)
+    equal(top(dialog.shared), 118)
+    h.invite = { token = "third", sender = "Traveler", sourceName = "Ironforge", destinationName = "Southshore",
+        expires = 130 }
+    h.ns.UI.UpdateParty()
+    equal(dialog.shared:IsShown(), false)
+    equal(top(h:button("Accept")), 121)
+    equal(top(h:button("Always Trust")), 158)
+    equal(dialog:GetHeight(), tall - 36)
+    assert(top(dialog.trust) + dialog.trust:GetHeight() <= dialog:GetHeight())
+end)
+
+test("the response panel names the zones that can join", function()
+    local h = partyHarness()
+    h.report = { sourceName = "Darkshire", destinationName = "Stormwind", expires = 130,
+        zones = "Duskwood or Stranglethorn Vale", rows = { { name = "Traveler", status = "Not offered", code = "rejected" } } }
+    h.ns.UI.UpdateParty()
+    local report = h.names.PreflightPartyReport
+    equal(report.zones:IsShown(), true)
+    equal(report.zones:GetText(), "Can join from: Duskwood or Stranglethorn Vale")
+    equal(report.rows[1].status:GetText(), "Not offered")
+    h.report.zones = nil
+    h.ns.UI.UpdateParty()
+    equal(report.zones:IsShown(), false)
+end)
+
+test("in a raid Queue Party hides but Clear queue still explains the party effect", function()
+    local h = partyHarness()
+    h:preview()
+    h:click(h:rows()[1])
+    h.ns.db.queue.partyShare = "123"
+    h.grouped, h.raid = false, true
+    h.ns.UI.UpdateParty()
+    equal(h:button("Queue Party"):IsShown(), false)
+    local clear = h:button("Clear queue")
+    clear.scripts.OnEnter(clear)
+    assert(h:tooltipHas("Also clears this flight for party members"))
+    clear.scripts.OnLeave(clear)
 end)
 
 print(string.format("%d UI smoke tests passed", passed))

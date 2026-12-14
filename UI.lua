@@ -55,7 +55,7 @@ local function addQueueHints(queue)
     if queue and queue.pendingVerification then
         GameTooltip:AddLine("Preflight will check this route at the flight master before takeoff.", 1, 0.82, 0.3, true)
     end
-    if queue and queue.partyShare and ns.Party.IsGrouped() then
+    if queue and queue.partyShare and ns.Party.InGroup() then
         GameTooltip:AddLine("Also clears this flight for party members who accepted it and haven't departed.", 1, 0.82, 0.3, true)
     elseif queue and queue.partyAccepted then
         GameTooltip:AddLine("Only clears your flight. The rest of the party keeps theirs.", 1, 1, 1, true)

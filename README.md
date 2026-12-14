@@ -26,7 +26,7 @@ Bundled flight-route data matches client build **1.60.1.71091**. After upgrading
 - Hover a map pin or destination row for a native-style tooltip with its name, fare, and flight time. The bottom panel also shows its status, route, and timing source. Bundled flight connections provide an estimated route before visiting a flight master. A current recorded native route takes priority afterward.
 - To hide destination tooltips, open **Options → AddOns → Preflight Forever** (or `/pf options`) and uncheck **Show destination tooltips**. This setting is saved per character and applies immediately; bottom details and route lines remain visible.
 - Hover details and arrows clear when you leave the point, close the planner, or filter out the hovered destination. The floating button retains its help tooltip.
-- Click a known pin or destination row to queue a single destination. Selecting another replaces it. If you've already shared the flight, Preflight asks who should change flights. The queue banner shows both the chosen departure and destination.
+- Click a known pin or destination row to queue a single destination. Selecting another replaces it. If you've shared the flight and anyone may have joined, Preflight asks who should change flights. The queue banner shows both the chosen departure and destination.
 - Visit the **queued departure flight master**. Opening another flight master's map keeps the queue intact.
 - Automatic departure is **on by default** and pays the ordinary in-game flight fare. Uncheck **Auto-depart on arrival** for a **Depart now** button instead.
 - Hold **Shift while opening the NPC's taxi map** to skip automatic departure for that interaction. If the NPC has a gossip menu, holding Shift also skips its automatic flight-service selection. If you then take the queued flight manually, Preflight clears your own queue once WoW confirms takeoff. A different trip leaves the queue intact.
@@ -47,31 +47,54 @@ Bundled flight-route data matches client build **1.60.1.71091**. After upgrading
 
 Choose a destination, then click **Queue Party** beside the queued route. Preflight sends the invitation through WoW's addon channel. Each participating player needs Preflight Forever 0.7.0 or later in a regular party. The response panel shows each member's reply. **Accepted** means the flight was queued. **No response** after 30 seconds can mean the player missed the invitation, has an older version, or lacks the addon.
 
-Everyone uses the sender's exact departure and destination. Members in the flight master's zone can join. **With 0.7.2 or later on both sides, members in the sender's zone can also join if the shared master is the sender's closest when they click Queue Party.** For example, if you're in Dun Morogh and Ironforge is your closest departure, players in both Dun Morogh and Ironforge can queue the flight. Players elsewhere show as **Out of zone**, even if they trust you.
+Everyone uses the sender's exact departure and destination. Members in the flight master's zone can join. **With 0.7.2 or later on both sides, members in the sender's zone can also join if the shared master is the sender's closest when they click Queue Party.** For example, if you're in Dun Morogh and Ironforge is your closest departure, players in both Dun Morogh and Ironforge can queue the flight. Players elsewhere show as **Out of zone**, even if they trust you. The response panel names the zones that can join. If your own zone is left out, for example because you walked away from the queued master, Preflight says so in chat.
 
 Once accepted, the green pin and route preview use the **Party departure** in both eligible zones, even if another master is closer to the recipient. When you visit the shared master, Preflight checks the live route and fare and respects your Auto-depart setting and Shift override.
 
-**Before your first flight-master visit on a continent**, version 0.7.3 or later can accept a party invitation for an unverified destination. The sender sees **Queued (unverified)**. Accepting alone never unlocks a red pin. If WoW already reports it as undiscovered, the invitation is skipped. In 0.7.4, that queue still awaits verification after visiting a different master and reloading. Only the queued master can verify the route for sharing or departure. An explicit rejection there clears the pending queue.
+**Before your first flight-master visit on a continent**, version 0.7.3 or later can accept a party invitation for an unverified destination. The sender sees **Queued (unverified)**. Accepting alone never unlocks a red pin. If WoW already reports it as undiscovered, the invitation is skipped. That queue awaits verification even after visiting a different master and reloading. Only the queued master can verify the route for sharing or departure. If that master marks the destination unreachable, or its flight map doesn't list it at all, Preflight clears the queue and the sender sees **Not offered**.
 
 - **Accept** queues this one flight. **Decline** dismisses the invitation.
 - **Trust for Party** also accepts future requests from that player until either of you leaves the party or you reload or log out.
 - **Always Trust** also remembers that player across sessions. Trust applies while grouped. Use **Trusted players** in `/pf options` to revoke either type of trust.
 
-By default Preflight asks before queueing flights from other players. In `/pf options` you can also auto-accept from the party leader or anyone in your party, or turn requests off for everyone. You always get a choice before replacing a different queue.
+By default Preflight asks before queueing flights from other players. In `/pf options` you can also auto-accept from the party leader or anyone in your party, or turn requests off for everyone. You always get a choice before replacing a different queue. When a flight is accepted automatically, chat names the sender and the setting that accepted it.
 
-**Canceling a shared flight requires 0.7.1 or later on both sides.** If you shared the flight, **Clear queue**, right-clicking the floating button, and `/pf clear` all withdraw invitations and clear that flight for party members who accepted it. This works after the 30-second reply window and after a UI reload. Members must still be in your party and online to receive the cancellation.
+If you can't join, Preflight tells you why in chat, for example because you're in combat, flying, in another zone, or already deciding on another request. The sender's response panel shows:
 
-If you accepted the flight, you can clear your own queue independently. The sender sees **Cleared** in the response panel. Personal queues (even for the same route), replacements, and flights already departing stay untouched.
+| Status | Meaning |
+| --- | --- |
+| **Deciding** | The invitation is open on their screen. |
+| **Accepted** / **Queued (unverified)** | The flight is queued. Unverified flights still need the flight master's confirmation. |
+| **Already queued** | They already have this exact flight. |
+| **Declined** / **Requests off** | They declined, or turned party requests off. |
+| **Out of zone** | They aren't in a zone that can join. |
+| **Unknown destination** | Their character doesn't know the destination yet. |
+| **Busy** | They were in combat, flying, dead, at a flight map, or deciding on another request. |
+| **Unavailable** | Their location or the departure master isn't available to Preflight, for example inside a dungeon. |
+| **Cleared** | They accepted, then cleared or replaced the flight. |
+| **Not offered** | The queued master didn't offer the unverified flight, so it was cleared. |
+| **Left party** | They left before the flight was settled. |
+| **No response** | No reply within 30 seconds. They may lack the addon or a compatible version. |
 
-### Changing a party flight in 0.7.4
+**Canceling a shared flight requires 0.7.1 or later on both sides.** If you shared the flight, **Clear queue**, right-clicking the floating button, and `/pf clear` all withdraw invitations and clear that flight for party members who accepted it. This works after the 30-second reply window and after a UI reload. Members must still be in your group and online to receive the cancellation.
 
-As the sender, clicking the same route again preserves the party's replies and your ability to cancel. Choosing another departure or destination pauses Auto-depart while you decide.
+If you accepted the flight, you can clear your own queue independently. The sender sees **Cleared** in the response panel, as they do when you pick another destination or accept someone else's flight. Personal queues (even for the same route), replacements, and flights already departing stay untouched.
 
-- **Update party** clears the previous shared flight for connected members who accepted and invites the party to the new one. Their usual eligibility and auto-accept settings apply.
+**If the party becomes a raid**, accepted flights stay linked with 0.7.5 on both sides: they still depart, and the sender can still clear them or see who opted out. New invitations need a regular party, so **Queue Party** is hidden in a raid.
+
+### Changing a party flight
+
+As the sender, clicking the same route again preserves the party's replies and your ability to cancel. If everyone declined, was out of zone, or otherwise couldn't join, choosing another route simply changes your queue. Otherwise choosing another departure or destination pauses Auto-depart while you decide.
+
+- **Update party** clears the previous shared flight for connected members who accepted and invites the party to the new one. Their usual eligibility and auto-accept settings apply. This choice needs a regular party, not a raid.
 - **Just me** changes your own queue and withdraws unanswered invitations. Anyone who accepted keeps the previous flight. Clearing your new flight won't cancel theirs.
 - **Cancel** keeps the original shared flight.
 
-If you accepted a flight and either you or the sender leaves the party, Preflight clears the shared queue. Choose **Keep flight** within 30 seconds to queue the same route for yourself. An unverified flight still needs confirmation at the original master. **Dismiss** or letting the timer expire leaves the queue empty.
+If you decide while a flight master's map is open, Preflight doesn't take off on its own. When the chosen flight leaves from that master, it opens the planner and asks you to click **Depart now**.
+
+Accepting another player's invitation also replaces a flight you shared. If anyone may have joined your flight, the invitation warns that they keep it. You can no longer clear it for them.
+
+If you accepted a flight and either you or the sender leaves the party, Preflight clears the shared queue. Choose **Keep flight** within 30 seconds to queue the same route for yourself. An unverified flight still needs confirmation at the original master. **Dismiss** or letting the timer expire leaves the queue empty. After logging in, Preflight waits up to 10 seconds for your group to load before deciding anyone left; departure stays paused meanwhile.
 
 ## Display size and ElvUI
 

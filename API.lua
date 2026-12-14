@@ -135,6 +135,11 @@ local function ZoneMap(mapID)
     end
 end
 
+function A.MapName(mapID)
+    if not ID(mapID) then return nil end
+    return Name(Field(C_Map and Call(C_Map.GetMapInfo, mapID), "name"))
+end
+
 -- Party requests can be ruled out by zone before building a taxi preview,
 -- including indoors when the client can report a zone but no coordinates.
 function A.GetPlayerZone()
@@ -435,7 +440,7 @@ function A.GetLive()
     if not mapID then return nil, "The flight master's continent is unavailable." end
     local taxiMapID = ID(Call(GetTaxiMapID))
     if not taxiMapID then return nil, "The flight master's map is not ready." end
-    local nodes, sourceID, seen = {}, nil, {}
+    local nodes, sourceID, seen, dropped = {}, nil, {}, false
     local rawNodes = C_TaxiMap and Call(C_TaxiMap.GetAllTaxiNodes, taxiMapID)
     if type(rawNodes) == "table" then
         for _, raw in ipairs(rawNodes) do
@@ -454,10 +459,17 @@ function A.GetLive()
                 Coordinates(node, taxiMapID, mapID, Field(raw, "position"))
                 if SlotDetails(node, slot, rawState) then
                     nodes[#nodes + 1] = node
+                else
+                    dropped = true
                 end
+            elseif id then
+                dropped = true
             end
         end
     end
+    -- Only a fully read native list can prove a destination is absent.
+    -- Legacy slot matching may skip points it cannot identify.
+    local complete = #nodes > 0 and not dropped
     if #nodes == 0 then nodes = LegacyNodes(mapID, taxiMapID, A.Faction()) end
     for _, node in ipairs(nodes) do
         if node.state == "CURRENT" and not node.transition then
@@ -467,7 +479,8 @@ function A.GetLive()
     end
     if not sourceID then return nil, "The flight master's departure point is not ready." end
     CaptureRoutes(nodes, sourceID, mapID)
-    return { mapID = mapID, mapName = mapName, taxiMapID = taxiMapID, sourceID = sourceID, nodes = nodes }
+    return { mapID = mapID, mapName = mapName, taxiMapID = taxiMapID, sourceID = sourceID, nodes = nodes,
+        complete = complete }
 end
 
 function A.Context()

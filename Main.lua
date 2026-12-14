@@ -2,7 +2,7 @@ local addonName, ns = ...
 local M, A = ns.Model, ns.API
 local events = CreateFrame("Frame")
 ns.events = events
-ns.version = "0.7.4"
+ns.version = "0.7.5"
 local session = 0
 
 function ns.Print(message)
@@ -57,18 +57,26 @@ local function recordTaxiSnapshot(live)
     M.RecordSnapshot(ns.db, live, time())
     local queue = ns.db.queue
     if queue and queue.pendingVerification and queue.mapID == live.mapID and queue.sourceID == live.sourceID then
+        local offered
         for _, node in ipairs(live.nodes) do
-            if node.id == queue.destinationID then
-                if node.state == "UNREACHABLE" or node.transition or node.special then
-                    if ns.Party then ns.Party.ClearQueue(queue) end
-                    ns.db.queue = nil
-                    ns.Print("This flight master cannot offer the flight to " .. queue.destinationName .. ". Queue cleared.")
-                elseif node.state == "REACHABLE" then
-                    queue.pendingVerification, queue.keptPending = nil, nil
-                    if ns.Party then ns.Party.Verified(queue) end
-                end
-                break
-            end
+            if node.id == queue.destinationID then offered = node; break end
+        end
+        -- A complete native list without the destination is also a refusal:
+        -- the flight map omits points this character hasn't discovered.
+        local refusal
+        if offered and (offered.state == "UNREACHABLE" or offered.transition or offered.special) then
+            refusal = "This flight master cannot offer the flight to " .. queue.destinationName .. ". Queue cleared."
+        elseif not offered and live.complete == true then
+            refusal = "This flight master doesn't list " .. queue.destinationName
+                .. ". Your character may not have discovered it yet. Queue cleared."
+        elseif offered and offered.state == "REACHABLE" then
+            queue.pendingVerification, queue.keptPending = nil, nil
+            if ns.Party then ns.Party.Verified(queue) end
+        end
+        if refusal then
+            if ns.Party then ns.Party.ClearQueue(queue, true) end
+            ns.db.queue = nil
+            ns.Print(refusal)
         end
     end
     if ns.Tracker then ns.Tracker.SetSnapshot(live) end
@@ -117,16 +125,22 @@ function ns.QueueFrom(source, destination, mapID, party)
     if party then
         queue.partyFlight, queue.partyZone = true, party.partyZone
         queue.pendingVerification = party.pendingVerification
+        queue.partySender, queue.partyAccepted = party.key, party.share
     elseif ns.Party and ns.db.queue and ns.db.queue.partyShare then
         return ns.Party.ProposeChange(queue)
     end
-    return ns.CommitQueue(queue)
+    return ns.CommitQueue(queue, party and party.note)
 end
 
-function ns.CommitQueue(queue)
+function ns.CommitQueue(queue, message)
+    local previous = ns.db.queue
     ns.db.queue, ns.attempt = queue, nil
-    if ns.Party then ns.Party.QueueChanged() end
-    ns.Print("Queued " .. queue.destinationName .. " from " .. queue.sourceName .. ".")
+    if ns.Party then
+        -- The sender's panel must not keep showing a flight we left.
+        if previous and previous ~= queue then ns.Party.Released(previous) end
+        ns.Party.QueueChanged()
+    end
+    ns.Print(message or ("Queued " .. queue.destinationName .. " from " .. queue.sourceName .. "."))
     if queue.pendingVerification then ns.Print("The flight master must confirm this destination before takeoff.") end
     ns.Refresh()
     return queue
@@ -163,11 +177,12 @@ local function finishAttempt(attempt, tries)
     end
 end
 
-local function readyToDepart()
+-- Talking to any NPC opens gossip. Only explain a wait at a flight map.
+local function readyToDepart(quiet)
     if not ns.db.queue or ns.attempt then return false end
     if ns.Party and (not ns.Party.CheckMembership() or ns.Party.GetChange()) then
-        if ns.db.queue and not ns.Party.GetChange() then
-            ns.Print("Waiting for your party roster. Try again when the sender is visible in your party.")
+        if ns.db.queue and not ns.Party.GetChange() and not quiet then
+            ns.Print("Waiting for your group roster. Try again when the sender is visible in your group.")
         end
         return false
     end
@@ -199,6 +214,21 @@ function ns.Depart()
         return
     end
     finishAttempt(attempt, 0)
+end
+
+-- A party decision made while a flight map is open never launches on its
+-- own. Offer the ready flight instead of leaving the player waiting.
+function ns.ChangeResolved()
+    if not ns.taxiOpen or not ns.db.queue or ns.attempt then return end
+    local live = A.GetLive()
+    if not live then return end
+    ns.live = live
+    recordTaxiSnapshot(live)
+    if not readyToDepart() then return end
+    local node, reason = M.ResolveQueue(ns.db.queue, live, A.Context())
+    if not node then ns.Print(reason); return end
+    ns.UI.Show()
+    ns.Print("Your queued flight is ready. Click Depart now to take it.")
 end
 
 local function readTaxiMap(token, tries, skip, original)
@@ -284,7 +314,7 @@ local function onEvent(_, event, arg)
             end
         end
     elseif event == "GOSSIP_SHOW" then
-        if ns.db.autoDepart and not IsShiftKeyDown() and A.OpenTaxiGossip and readyToDepart() then
+        if ns.db.autoDepart and not IsShiftKeyDown() and A.OpenTaxiGossip and readyToDepart(true) then
             A.OpenTaxiGossip()
         end
     elseif event == "PLAYER_CONTROL_LOST" then

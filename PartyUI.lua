@@ -75,6 +75,12 @@ local function actionButton(frame, caption, action, x, y, width)
         self.pressedToken = nil
         if pressed == frame.token and pressed then frame.respond(pressed, action) end
     end)
+    return button
+end
+
+local function move(widget, x, y)
+    widget:ClearAllPoints()
+    widget:SetPoint("TOPLEFT", x, -y)
 end
 
 local function updateCountdown(frame)
@@ -96,16 +102,40 @@ local function createInvite()
     frame.notice = line(frame, 14, orange, 20, 100, 440, 18)
     frame.verification = line(frame, 14, orange, 20, 118, 440, 18)
     frame.verification:SetText("Preflight will verify this route at the flight master.")
-    actionButton(frame, "Accept", "accept", 20, 139)
-    actionButton(frame, "Decline", "decline", 244, 139)
-    actionButton(frame, "Trust for Party", "party", 20, 176)
-    actionButton(frame, "Always Trust", "always", 244, 176)
-    line(frame, 13, white, 20, 210, 440, 42):SetText(
-        "The sender can clear this flight. If either of you leaves the party, it clears unless you keep it.")
-    line(frame, 13, grey, 20, 255, 440, 52):SetText(
+    frame.shared = line(frame, 14, orange, 20, 118, 440, 18)
+    frame.shared:SetText("Anyone who joined the flight you shared keeps it.")
+    frame.actions = {
+        actionButton(frame, "Accept", "accept", 20, 139),
+        actionButton(frame, "Decline", "decline", 244, 139),
+        actionButton(frame, "Trust for Party", "party", 20, 176),
+        actionButton(frame, "Always Trust", "always", 244, 176),
+    }
+    frame.help = line(frame, 13, white, 20, 210, 440, 42)
+    frame.help:SetText("The sender can clear this flight. If either of you leaves the party, it clears unless you keep it.")
+    frame.trust = line(frame, 13, grey, 20, 255, 440, 52)
+    frame.trust:SetText(
         "Trust also accepts future requests from this player. Party trust ends when either leaves the party or you reload or log out. Remove permanent trust in Settings.")
     frame:SetScript("OnUpdate", updateCountdown)
     return frame
+end
+
+-- Stack only the warnings that apply, then the actions beneath them.
+local function layoutInvite(frame)
+    local y = 118
+    for _, label in ipairs({ frame.verification, frame.shared }) do
+        if label:IsShown() then
+            move(label, 20, y)
+            y = y + 18
+        end
+    end
+    local actions = frame.actions
+    move(actions[1], 20, y + 3)
+    move(actions[2], 244, y + 3)
+    move(actions[3], 20, y + 40)
+    move(actions[4], 244, y + 40)
+    move(frame.help, 20, y + 74)
+    move(frame.trust, 20, y + 119)
+    frame:SetHeight(y + 188)
 end
 
 local function createReplace()
@@ -150,6 +180,8 @@ local function showInvite(invite, layout)
     frame.notice:SetText((timeText and "Flight time: " .. timeText .. "   " or "")
         .. (invite.replace and "Accepting replaces your queued flight." or ""))
     frame.verification:SetShown(invite.pendingVerification == true)
+    frame.shared:SetShown(invite.replacesShare == true)
+    layoutInvite(frame)
     updateCountdown(frame)
     showPanel(frame, layout)
 end
@@ -160,7 +192,8 @@ local function createReport()
     local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -6, -6)
     close:SetScript("OnClick", function() ns.Party.DismissReport() end)
-    frame.route = line(frame, 14, white, 20, 41, 410, 38)
+    frame.route = line(frame, 14, white, 20, 41, 410, 20)
+    frame.zones = line(frame, 13, grey, 20, 61, 410, 20)
     frame.rows = {}
     for index = 1, 4 do
         local top = 84 + (index - 1) * 25
@@ -175,6 +208,8 @@ end
 local function showReport(report, layout)
     reportFrame = reportFrame or createReport()
     reportFrame.route:SetText(report.sourceName .. " > " .. report.destinationName)
+    reportFrame.zones:SetText(report.zones and ("Can join from: " .. report.zones) or "")
+    reportFrame.zones:SetShown(report.zones ~= nil)
     for index, row in ipairs(reportFrame.rows) do
         local member = report.rows[index]
         if member then
