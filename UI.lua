@@ -51,7 +51,10 @@ local function button(parent, text, width, action)
     return b
 end
 
-local function addClearHint(queue)
+local function addQueueHints(queue)
+    if queue and queue.pendingVerification then
+        GameTooltip:AddLine("Preflight will check this route at the flight master before takeoff.", 1, 0.82, 0.3, true)
+    end
     if queue and queue.partyShare and ns.Party.IsGrouped() then
         GameTooltip:AddLine("Also clears this flight for party members who accepted it and haven't departed.", 1, 0.82, 0.3, true)
     elseif queue and queue.partyAccepted then
@@ -480,7 +483,8 @@ end
 -- party controls here, without re-querying taxi nodes or disturbing a hover.
 function UI.UpdateParty()
     if not partyButton or not layout then return end
-    local show = ns.Party and ns.db.queue ~= nil and ns.Party.IsGrouped() or false
+    local queue = ns.db.queue
+    local show = ns.Party and queue and not queue.pendingVerification and ns.Party.IsGrouped() or false
     partyButton:SetShown(show)
     partyButton:SetEnabled(show and not ns.attempt)
     local reserved = show and (partyButton:GetWidth() + layout.gap) or 0
@@ -680,7 +684,8 @@ function UI.Render(preview, origin, distance, reason)
     launcher.queued:SetShown(queue ~= nil)
     autoCheck:SetChecked(ns.db.autoDepart)
     if queue then
-        queueText:SetText("QUEUED  " .. queue.sourceName .. "  >  " .. queue.destinationName)
+        local prefix = queue.pendingVerification and "QUEUED (unverified)  " or "QUEUED  "
+        queueText:SetText(prefix .. queue.sourceName .. "  >  " .. queue.destinationName)
     else
         queueText:SetText("Choose a destination on the map to queue your next flight.")
     end
@@ -853,7 +858,7 @@ function UI.Init()
         GameTooltip:AddLine(queue and (queue.sourceName .. " > " .. queue.destinationName) or "Plan your next flight.", 1, 1, 1, true)
         GameTooltip:AddLine("Left-click: planner  |  Drag: move", 0.7, 0.73, 0.79)
         GameTooltip:AddLine("Right-click: clear queued flight", 0.7, 0.73, 0.79)
-        addClearHint(queue)
+        addQueueHints(queue)
         GameTooltip:Show()
     end)
     launcher:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1002,7 +1007,7 @@ function UI.Init()
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText("Clear queue")
         GameTooltip:AddLine(queue.sourceName .. " > " .. queue.destinationName, 1, 1, 1, true)
-        addClearHint(queue)
+        addQueueHints(queue)
         GameTooltip:Show()
     end)
     cancel:SetScript("OnLeave", function() GameTooltip:Hide() end)

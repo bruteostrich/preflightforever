@@ -4,14 +4,15 @@ ns.Party = Party
 
 -- Versioned, party-only messages. Q carries the three stable flight IDs,
 -- R acknowledges that request, and C withdraws an unanswered invitation.
--- Only an explicit clear sends X for the shared queue. D reports a local opt-out.
+-- X clears a shared queue, D reports a local clear, V confirms a live route.
 local prefix, lifetime = "PreflightF1", 30
 local frame, registered, invite, report
+local recentDeparture, lastSent, lastReceived
 local sessionTrust, seen = {}, {}
 local sequence, nextShare = 0, 0
 local modes = { ask = true, leader = true, all = true, off = true }
 local replies = {
-    pending = "Deciding", queued = "Accepted", already = "Already queued",
+    pending = "Deciding", queued = "Accepted", unverified = "Queued (unverified)", already = "Already queued",
     declined = "Declined", unknown = "Unknown destination", zone = "Out of zone",
     busy = "Busy", unavailable = "Unavailable", disabled = "Requests off",
 }
@@ -97,7 +98,13 @@ local function send(message)
 end
 
 local function reply(request, code)
-    if not send("R:" .. request.id .. ":" .. code) and code == "queued" then
+    -- Older senders ignore the new status and understand only "queued".
+    local notified
+    if code == "unverified" then
+        notified = send("R:" .. request.id .. ":unverified")
+        code = "queued"
+    end
+    if not send("R:" .. request.id .. ":" .. code) and code == "queued" and not notified then
         ns.Print("Flight queued, but your party could not be notified.")
     end
 end
@@ -158,6 +165,12 @@ function Party.RestoreQueue(queue, saved)
     end
 end
 
+function Party.CanRestorePending(saved)
+    return saved.partyFlight == true and saved.pendingVerification == true
+        and type(saved.partySender) == "string" and saved.partySender ~= ""
+        and validShare(saved.partyAccepted) ~= nil and ns.db.learned[saved.destinationID] == nil
+end
+
 function Party.ClearQueue(queue)
     if not Party.IsGrouped() then return end
     if queue.partyShare and not send("X:" .. queue.partyShare) then
@@ -165,6 +178,12 @@ function Party.ClearQueue(queue)
     end
     if queue.partyAccepted and roster()[queue.partySender] then
         send("D:" .. queue.partyAccepted)
+    end
+end
+
+function Party.Verified(queue)
+    if queue.partyAccepted and roster()[queue.partySender] then
+        send("V:" .. queue.partyAccepted)
     end
 end
 
@@ -182,15 +201,35 @@ local function awaiting(row)
     return row.code == "waiting" or row.code == "pending"
 end
 
--- Only the sender's nearest departure extends eligibility to their zone.
--- Check again on Share, since a saved queue or a party pin can be stale.
+-- Remember only a real nearest result, never a party pin or a saved queue.
+-- The open planner refreshes every two seconds. Allow a single missed read.
+function Party.NoteNearest(preview, source)
+    recentDeparture = source and { map = preview.mapID, zone = preview.player.zoneMapID,
+        source = source.id, at = GetTime() } or nil
+end
+
+-- Compare the zone and nearest master from one position sample. Two
+-- separate map queries can disagree while the client updates its map.
 local function closestSenderZone(queue)
-    local zone = ns.API.GetPlayerZone()
-    if not validZone(zone) or zone == ns.ZoneConnections.GetNodeZone(queue.sourceID) then return end
     local preview = ns.API.GetPreview(ns.db)
-    if not preview or preview.mapID ~= queue.mapID or not preview.player or preview.player.zoneMapID ~= zone then return end
-    local nearest = ns.ZoneConnections.FindNearest(preview)
-    if nearest and nearest.id == queue.sourceID then return zone end
+    local zone = preview and preview.player and preview.player.zoneMapID
+    if preview and preview.mapID ~= queue.mapID then return nil, "different continent" end
+    if validZone(zone) then
+        if zone == ns.ZoneConnections.GetNodeZone(queue.sourceID) then return nil, "in departure zone" end
+        local nearest = ns.ZoneConnections.FindNearest(preview)
+        if nearest then
+            if nearest.id == queue.sourceID then return zone, "closest" end
+            return nil, "closest is #" .. nearest.id
+        end
+    else
+        zone = ns.API.GetPlayerZone()
+    end
+    local recent = recentDeparture
+    if recent and GetTime() - recent.at <= 3 and validZone(zone) and recent.zone == zone
+        and recent.map == queue.mapID and recent.source == queue.sourceID then
+        return zone, "recent closest"
+    end
+    return nil, "position unavailable"
 end
 
 -- Older clients require three numeric ID fields and exactly three route
@@ -203,7 +242,7 @@ end
 
 function Party.Share()
     local queue = ns.db.queue
-    if not queue or not Party.IsGrouped() or ns.attempt then return end
+    if not queue or queue.pendingVerification or not Party.IsGrouped() or ns.attempt then return end
     if GetTime() < nextShare then
         ns.Print("Wait a moment before sharing another flight.")
         return
@@ -217,7 +256,7 @@ function Party.Share()
     sequence = sequence + 1
     local now = GetServerTime()
     local share = queue.partyShare or string.format("%d%06d%d", now, math.random(100000, 999999), sequence)
-    local zone = closestSenderZone(queue)
+    local zone, reason = closestSenderZone(queue)
     local suffix = zone and string.format("0%08d%d", zone, sequence) or tostring(sequence)
     local id = string.format("%d.%s.%s", now, share, suffix)
     local outgoing = { id = id, share = share, rows = rows, expires = GetTime() + lifetime,
@@ -232,6 +271,8 @@ function Party.Share()
         return
     end
     queue.partyShare = share
+    lastSent = "Shared #" .. queue.sourceID .. " to #" .. queue.destinationID
+        .. ", extra zone " .. (zone or "none") .. " (" .. reason .. ")."
     update()
     C_Timer.After(lifetime, function()
         if report ~= outgoing then return end
@@ -257,6 +298,16 @@ local function eligibleZone(current, departure, sender)
     return validZone(current) and (current == departure or current == sender)
 end
 
+function Party.Debug()
+    if lastSent then ns.Print(lastSent) end
+    if lastReceived then
+        local r = lastReceived
+        ns.Print("Received #" .. r.sourceID .. " to #" .. r.destinationID .. ", local zone "
+            .. (r.localZone or "unknown") .. ", departure zone " .. (r.departureZone or "unknown")
+            .. ", extra zone " .. (r.partyZone or "none") .. ", " .. r.result .. ".")
+    end
+end
+
 -- Keep the pin, route lines, and travel times on the accepted departure
 -- in either eligible zone, even when a second master is physically closer.
 function Party.GetDeparture(preview)
@@ -273,13 +324,13 @@ end
 
 -- Use the recipient's current map and local discovery evidence. A nearby
 -- connected zone or a different, closer master cannot substitute for this one.
-local function resolve(request)
+local function checkRoute(request)
     if ns.db.partyMode == "off" then return nil, "disabled" end
     local zone = ns.ZoneConnections.GetNodeZone(request.sourceID)
-    local current = ns.API.GetPlayerZone()
-    if zone and current and not eligibleZone(current, zone, request.partyZone) then return nil, "zone" end
     local preview = ns.API.GetPreview(ns.db)
-    if not preview or not preview.player or not preview.player.zoneMapID then return nil, "unavailable" end
+    request.localZone = preview and preview.player and preview.player.zoneMapID
+    request.departureZone = zone
+    if not validZone(request.localZone) then return nil, "unavailable" end
     if preview.mapID ~= request.mapID then return nil, "zone" end
     local source, destination
     for _, node in ipairs(preview.nodes) do
@@ -288,9 +339,17 @@ local function resolve(request)
     end
     if not source or source.transition or source.special then return nil, "unavailable" end
     local departure = zone or source.zoneMapID
+    request.departureZone = departure
     if not departure and not request.partyZone then return nil, "unavailable" end
-    if not eligibleZone(preview.player.zoneMapID, departure, request.partyZone) then return nil, "zone" end
-    if not destination or destination.special or not ns.Model.CanPlan(source, destination) then
+    if not eligibleZone(request.localZone, departure, request.partyZone) then return nil, "zone" end
+    if not destination or destination.special then return nil, "unknown" end
+    -- Before the first visit on this map, the remote list can report every
+    -- point as discovered. Defer that one decision to the actual taxi map.
+    local map = ns.db.maps[request.mapID]
+    local hasRecords = type(map) == "table" and type(map.origins) == "table" and next(map.origins) ~= nil
+    request.pendingVerification = not hasRecords and destination.unverified == true
+        and destination.remoteKnown ~= false and ns.db.observed[destination.id] == nil or nil
+    if not ns.Model.CanPlan(source, destination, request.pendingVerification) then
         return nil, "unknown"
     end
     local queue = ns.db.queue
@@ -299,6 +358,14 @@ local function resolve(request)
     local context = ns.API.Context()
     if ns.taxiOpen or ns.attempt or context.inCombat ~= false or context.onTaxi ~= false
         or context.dead ~= false then return nil, "busy" end
+    return source, destination, preview
+end
+
+local function resolve(request)
+    local source, destination, preview = checkRoute(request)
+    lastReceived = { sourceID = request.sourceID, destinationID = request.destinationID,
+        localZone = request.localZone, departureZone = request.departureZone, partyZone = request.partyZone,
+        result = source and (request.pendingVerification and "verify on arrival" or "eligible") or replies[destination] }
     return source, destination, preview
 end
 
@@ -315,7 +382,7 @@ local function estimate(request, preview)
 end
 
 local function accept(request, source, destination, action)
-    local queue = ns.QueueFrom(source, destination, request.mapID, true, request.partyZone)
+    local queue = ns.QueueFrom(source, destination, request.mapID, request)
     if not queue then
         reply(request, "unavailable")
         return
@@ -327,7 +394,7 @@ local function accept(request, source, destination, action)
     elseif action == "party" and not ns.db.partyTrusted[request.key] then
         sessionTrust[request.key] = request.sender
     end
-    reply(request, "queued")
+    reply(request, queue.pendingVerification and "unverified" or "queued")
     syncOptions()
 end
 
@@ -394,11 +461,17 @@ local function clearShared(member, share)
     ns.Refresh()
 end
 
-local function optedOut(member, share)
+local function updateAccepted(member, share, action)
     if not report or report.share ~= share then return end
     for _, row in ipairs(report.rows) do
-        if row.key == member.key and (row.code == "queued" or row.code == "already") then
-            setStatus(row, "cleared", "Cleared")
+        if row.key == member.key then
+            if action == "V" and row.code == "unverified" then
+                setStatus(row, "queued")
+            elseif action == "D" and (row.code == "queued" or row.code == "unverified" or row.code == "already") then
+                setStatus(row, "cleared", "Cleared")
+            else
+                return
+            end
             update()
             return
         end
@@ -410,9 +483,9 @@ local function onMessage(tag, message, channel, sender)
         or #message > 96 or type(readable(sender)) ~= "string" then return end
     local member = partySender(sender)
     if not member then return end
-    local action, share = message:match("^([XD]):(%d+)$")
+    local action, share = message:match("^([XDV]):(%d+)$")
     if action and validShare(share) then
-        if action == "X" then clearShared(member, share) else optedOut(member, share) end
+        if action == "X" then clearShared(member, share) else updateAccepted(member, share, action) end
         return
     end
     local kind, id, data = message:match("^([QRC]):(%d+%.%d+%.%d+)(.*)$")

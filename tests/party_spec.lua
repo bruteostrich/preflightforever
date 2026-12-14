@@ -59,7 +59,7 @@ local function client(server, surname, guid, saved)
         UnitGUID = function(id) return unit(id) and unit(id).guid end,
         UnitExists = function(id) return unit(id) ~= nil end,
         UnitIsGroupLeader = function(id) return unit(id) == server.leader end,
-        IsShiftKeyDown = function() return false end,
+        IsShiftKeyDown = function() return c.shift == true end,
         C_Timer = { After = function(delay, fn)
             table.insert(server.timers, { at = server.now + delay, run = fn, owner = c })
         end },
@@ -83,6 +83,12 @@ local function client(server, surname, guid, saved)
         end,
     }, { __index = _G })
     env._G = env
+    function c:debug()
+        local messages = {}
+        env.DEFAULT_CHAT_FRAME = { AddMessage = function(_, text) messages[#messages + 1] = text end }
+        env.SlashCmdList.PREFLIGHT("debug")
+        return table.concat(messages, "\n")
+    end
     function c:event(event, ...)
         for _, f in ipairs(self.frames) do
             if f.registered[event] then f:OnEvent(event, ...) end
@@ -93,8 +99,13 @@ local function client(server, surname, guid, saved)
         self.ns.Party.Respond(offer.token, action)
         server:deliver()
     end
-    function c:start()
-        for _, file in ipairs({ "Model.lua", "ZoneConnections.lua", "Party.lua", "Main.lua" }) do
+    function c:start(setupAPI)
+        local files = { "Model.lua", "ZoneConnections.lua", "Party.lua", "Main.lua" }
+        if setupAPI then
+            setupAPI(self, env, server.leader == self)
+            table.insert(files, 2, "API.lua")
+        end
+        for _, file in ipairs(files) do
             local chunk = assert(loadfile(file, "t", env))
             if setfenv then setfenv(chunk, env) end
             chunk("PreflightForever", self.ns)
@@ -106,13 +117,13 @@ local function client(server, surname, guid, saved)
     return c
 end
 
-local function party()
+local function party(setupAPI)
     local server = { now = 100, timers = {}, packets = {}, extra = {} }
     local a = client(server, "Green", "Player-4400-00A00101")
     local b = client(server, "Blue", "Player-4400-00A00102")
     a.peer, b.peer, server.leader = b, a, a
-    a:start()
-    b:start()
+    a:start(setupAPI)
+    b:start(setupAPI)
     function server:deliver()
         local delivered = 0
         while #self.packets > 0 do
@@ -150,7 +161,7 @@ local function party()
         b = client(self, b.surname, b.guid, b.ns.db)
         a.peer, b.peer = b, a
         if setup then setup(b) end
-        b:start()
+        b:start(setupAPI)
         return b
     end
     function server:reloadSender()
@@ -158,11 +169,286 @@ local function party()
         a = client(self, previous.surname, previous.guid, previous.ns.db)
         if self.leader == previous then self.leader = a end
         a.peer, b.peer = b, a
-        a:start()
+        a:start(setupAPI)
         return a
     end
     return server, a, b
 end
+
+-- Exercise the actual map and discovery adapter on both clients. Remote
+-- positives are unreliable on Forever. A visit to Booty Bay confirms
+-- Stormwind for this character and leaves Darkshire undiscovered.
+local function stranglethornAPI(who, env, sender)
+    local function vector(x, y) return { x = x, y = y } end
+    local function node(id, name, y, slot, state)
+        return { nodeID = id, name = name, faction = 2, position = vector(0.5, y),
+            isUndiscovered = false, slotIndex = slot, state = state }
+    end
+    local points = {
+        node(19, "Booty Bay, Stranglethorn", 0.9, 1, 0),
+        node(12, "Darkshire, Duskwood", 0.5, 2, 2),
+        node(2, "Stormwind, Elwynn", 0.3, 3, 1),
+    }
+    who.taxiNodes = points
+    env.CreateVector2D = vector
+    env.UnitFactionGroup = function() return "Alliance" end
+    env.InCombatLockdown, env.UnitIsDeadOrGhost = noop, noop
+    env.UnitOnTaxi = function() return who.context.onTaxi end
+    env.GetMoney = function() return who.context.money end
+    env.TaxiNodeCost = function() return 300 end
+    env.TakeTaxiNode = function(slot)
+        who.takes, who.lastSlot = who.takes + 1, slot
+        who.context.onTaxi = true
+    end
+    env.GetTaxiMapID = function() return 1463 end
+    env.C_Map = {
+        GetBestMapForUnit = function() return who.zone or 1434 end,
+        GetMapInfo = function(id)
+            if id == 1415 then return { mapID = id, mapType = 2, name = "Eastern Kingdoms" } end
+            return { mapID = id, mapType = 3, parentMapID = 1415 }
+        end,
+        GetPlayerMapPosition = function() return vector(0.5, sender and 0.55 or 0.89) end,
+        GetWorldPosFromMapPos = function(_, position) return 0, position end,
+        GetMapPosFromWorldPos = function(_, position, map) return map, position end,
+    }
+    env.C_TaxiMap = {
+        GetTaxiNodesForMap = function(map) if map == 1415 then return points end end,
+        GetAllTaxiNodes = function(map) if map == 1463 then return points end end,
+    }
+end
+
+local function visitBootyBay(server, who)
+    who:event("TAXIMAP_OPENED")
+    server:advance(0.2)
+    who:event("TAXIMAP_CLOSED")
+    equal(who.ns.db.observed[2], who.taxiNodes[3].state == 1)
+    equal(who.ns.db.observed[12], false)
+end
+
+local function stranglethornParty()
+    local s, a, b = party(stranglethornAPI)
+    a.ns.db.observed[2] = true
+    a.ns.Refresh()
+    equal(a.ns.preview.player.zoneMapID, 1434)
+    equal(b.ns.preview.player.zoneMapID, 1434)
+    equal(a.ns.origin.id, 12)
+    equal(a.ns.origin.zoneMapID, 1431)
+    equal(b.ns.origin.id, 19)
+    a.destination = a.ns.preview.nodes[1]
+    equal(a.destination.id, 2)
+    return s, a, b
+end
+
+test("a new Stranglethorn recipient can queue an unverified flight from Darkshire without learning it", function()
+    local s, a, b = stranglethornParty()
+    equal(next(b.ns.db.maps), nil)
+    equal(b.ns.preview.nodes[1].id, 2)
+    equal(b.ns.preview.nodes[1].unverified, true)
+    equal(b.ns.Queue(b.ns.preview.nodes[1]), nil)
+    s:share()
+    equal(s:status(), "pending")
+    equal(b.ns.Party.GetInvite().sourceName, "Darkshire, Duskwood")
+    equal(b.ns.db.queue, nil)
+    b:respond("accept")
+    equal(a.ns.Party.GetReport().rows[1].status, "Queued (unverified)")
+    equal(b.ns.db.queue.sourceID, 12)
+    equal(b.ns.db.queue.destinationID, 2)
+    equal(b.ns.db.queue.pendingVerification, true)
+    assert(a:debug():find("extra zone 1434", 1, true))
+    assert(b:debug():find("local zone 1434, departure zone 1431, extra zone 1434", 1, true))
+    equal(b.ns.origin.id, 12)
+    equal(b.ns.preview.nodes[1].unverified, true)
+    equal(b.ns.db.learned[2], nil)
+    equal(b.ns.db.observed[2], nil)
+    equal(b.ns.Queue(b.ns.preview.nodes[1]), nil)
+    equal(b.ns.db.queue.pendingVerification, true)
+end)
+
+local function openDarkshire(server, who, state)
+    who.zone = 1431
+    who.taxiNodes[1].state, who.taxiNodes[2].state, who.taxiNodes[3].state = 1, 0, state
+    who:event("ZONE_CHANGED_NEW_AREA")
+    who:event("TAXIMAP_OPENED")
+    server:advance(0.2)
+end
+
+test("an unverified party flight departs only from Darkshire after a live offer", function()
+    local s, a, b = stranglethornParty()
+    s:share()
+    b:respond("accept")
+    visitBootyBay(s, b)
+    equal(b.takes, 0)
+    equal(b.ns.db.queue.pendingVerification, true)
+    equal(a.ns.Party.GetReport().rows[1].status, "Queued (unverified)")
+    openDarkshire(s, b, 1)
+    equal(a.ns.Party.GetReport().rows[1].status, "Accepted")
+    equal(b.takes, 1)
+    equal(b.lastSlot, 3)
+    equal(b.ns.db.observed[2], true)
+    equal(b.ns.db.queue, nil)
+end)
+
+test("an explicit rejection at Darkshire clears the unverified queue without takeoff", function()
+    local s, a, b = stranglethornParty()
+    b.ns.Party.SetMode("all")
+    s:share()
+    openDarkshire(s, b, 2)
+    equal(b.takes, 0)
+    equal(b.ns.db.queue, nil)
+    equal(b.ns.db.observed[2], false)
+    equal(a.ns.Party.GetReport().rows[1].status, "Cleared")
+end)
+
+test("verification at Darkshire still respects fare, Shift and manual departure", function()
+    for _, mode in ipairs({ "fare", "manual", "shift" }) do
+        local s, _, b = stranglethornParty()
+        s:share()
+        b:respond("accept")
+        if mode == "fare" then b.context.money = 100 end
+        if mode == "manual" then b.ns.db.autoDepart = false end
+        if mode == "shift" then b.shift = true end
+        openDarkshire(s, b, 1)
+        equal(b.takes, 0)
+        equal(b.ns.db.queue.pendingVerification, nil)
+        equal(b.ns.db.observed[2], true)
+        b.context.money = 500
+        b.ns.Depart()
+        equal(b.takes, 1)
+        equal(b.lastSlot, 3)
+    end
+end)
+
+test("a pending party flight survives reload without granting discovery or permission to re-share", function()
+    local s, a, b = stranglethornParty()
+    s:share()
+    b:respond("accept")
+    for pass = 1, 2 do
+        if pass == 2 then b = s:reloadRecipient() end
+        equal(b.ns.db.queue.pendingVerification, true)
+        equal(b.ns.db.queue.sourceID, 12)
+        equal(b.ns.db.queue.destinationID, 2)
+        equal(b.ns.origin.id, 12)
+        equal(b.ns.db.observed[2], nil)
+        equal(b.ns.db.learned[2], nil)
+        equal(b.ns.preview.nodes[1].unverified, true)
+        b.ns.Party.Share()
+        equal(#s.packets, 0)
+        equal(b.ns.Party.GetReport(), nil)
+    end
+    a.ns.Cancel()
+    s:deliver()
+    equal(b.ns.db.queue, nil)
+end)
+
+test("auto-accept queues an unverified route for the exact master without starting a flight", function()
+    local s, a, b = stranglethornParty()
+    b.ns.Party.SetMode("leader")
+    s:share()
+    equal(b.ns.Party.GetInvite(), nil)
+    equal(a.ns.Party.GetReport().rows[1].status, "Queued (unverified)")
+    equal(b.ns.db.queue.pendingVerification, true)
+    equal(b.ns.db.queue.sourceID, 12)
+    equal(b.ns.db.learned[2], nil)
+    equal(b.takes, 0)
+    b.ns.Cancel()
+    s:deliver()
+    equal(a.ns.Party.GetReport().rows[1].status, "Cleared")
+end)
+
+test("a native or remote undiscovered destination cannot be queued as merely unverified", function()
+    for _, source in ipairs({ "native", "remote" }) do
+        local s, _, b = stranglethornParty()
+        b.ns.Party.SetMode("all")
+        if source == "native" then
+            b.taxiNodes[3].state = 2
+            visitBootyBay(s, b)
+            equal(b.ns.db.observed[2], false)
+        else
+            b.taxiNodes[3].isUndiscovered = true
+            b.ns.Refresh()
+            equal(b.ns.preview.nodes[1].remoteKnown, false)
+        end
+        equal(b.ns.preview.nodes[1].unverified, false)
+        s:share()
+        equal(s:status(), "unknown")
+        equal(b.ns.Party.GetInvite(), nil)
+        equal(b.ns.db.queue, nil)
+    end
+end)
+
+test("an existing flight map record prevents accepting an unverified destination missing from that record", function()
+    local s, _, b = stranglethornParty()
+    -- The remote node exists, but Booty Bay's taxi map has no slot for it.
+    b.taxiNodes[3].slotIndex = nil
+    b:event("TAXIMAP_OPENED")
+    s:advance(0.2)
+    b:event("TAXIMAP_CLOSED")
+    assert(b.ns.db.maps[1415].origins[19])
+    equal(b.ns.preview.nodes[1].unverified, true)
+    s:share()
+    equal(s:status(), "unknown")
+    equal(b.ns.Party.GetInvite(), nil)
+    equal(b.ns.db.queue, nil)
+end)
+
+test("a verified destination can be shared from undiscovered Darkshire even when Booty Bay is closer", function()
+    local s, _, b = stranglethornParty()
+    visitBootyBay(s, b)
+    s:share()
+    equal(b.ns.Party.GetInvite().sourceName, "Darkshire, Duskwood")
+    b:respond("accept")
+    equal(s:status(), "queued")
+    equal(b.ns.db.queue.sourceID, 12)
+    equal(b.ns.db.queue.destinationID, 2)
+    assert(not b.ns.db.queue.pendingVerification)
+    equal(b.ns.origin.id, 12)
+    equal(b.ns.origin.learned, false)
+    equal(b.ns.departureInfo.mode, "party-flight")
+end)
+
+test("fresh Stranglethorn previews take priority over missing or stale separate zone reads", function()
+    for _, who in ipairs({ "sender", "recipient" }) do
+        for _, read in ipairs({ noop, function() return 1455 end }) do
+            local s, a, b = stranglethornParty()
+            visitBootyBay(s, b)
+            b.ns.Party.SetMode("all")
+            local character = who == "sender" and a or b
+            character.ns.API.GetPlayerZone = read
+            s:share()
+            equal(s:status(), "queued")
+            equal(b.ns.db.queue.sourceID, 12)
+        end
+    end
+end)
+
+test("a momentary preview failure still shares the freshly selected nearest departure in the same zone", function()
+    local s, a, b = stranglethornParty()
+    visitBootyBay(s, b)
+    a.ns.Queue(a.destination)
+    a.ns.API.GetPreview = noop
+    a.ns.Party.Share()
+    s:deliver()
+    equal(s:status(), "pending")
+    b:respond("accept")
+    equal(b.ns.db.queue.sourceID, 12)
+end)
+
+test("lost position cannot extend eligibility after a zone change or the last nearest result expires", function()
+    for _, reason in ipairs({ "moved", "expired", "missing" }) do
+        local s, a, b = stranglethornParty()
+        visitBootyBay(s, b)
+        a.ns.Queue(a.destination)
+        a.ns.API.GetPreview = noop
+        if reason == "moved" then a.ns.API.GetPlayerZone = function() return 1455 end
+        elseif reason == "missing" then a.ns.API.GetPlayerZone = noop
+        else s:advance(5) end
+        a.ns.Party.Share()
+        s:deliver()
+        equal(s:status(), "zone")
+        equal(b.ns.Party.GetInvite(), nil)
+        equal(b.ns.db.queue, nil)
+    end
+end)
 
 local function fullParty()
     local s, a, b = party()
@@ -297,7 +583,6 @@ test("a full party reports accepted, declined, out of zone and no response indep
     d.preview.player.zoneMapID = 1426
     -- A continent overlay can place Ironforge in its surrounding zone.
     d.source.zoneMapID = 1426
-    d.ns.API.GetPreview = function() error("an out-of-zone invitation should skip the taxi lookup") end
     s:share()
     equal(d.ns.Party.GetInvite(), nil)
     equal(d.ns.db.queue, nil)

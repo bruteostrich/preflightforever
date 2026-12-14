@@ -9,7 +9,7 @@ local grey = { 0.72, 0.76, 0.82 }
 local green = { 0.4, 0.95, 0.55 }
 local orange = { 1, 0.6, 0.32 }
 local colors = {
-    queued = green, already = green, pending = gold, waiting = grey,
+    queued = green, already = green, pending = gold, unverified = gold, waiting = grey,
     timeout = grey, left = grey, disabled = grey,
 }
 
@@ -80,10 +80,12 @@ local function createInvite()
     local frame = panel("PreflightPartyInvite", "Party flight request", 480, 302)
     frame:SetPoint("CENTER", UIParent, "CENTER")
     frame.timer = line(frame, 15, grey, 380, 15, 80, 24, "RIGHT")
-    frame.sender = line(frame, 15, white, 20, 42, 440, 22)
-    frame.source = line(frame, 15, white, 20, 68, 440, 20)
-    frame.destination = line(frame, 16, gold, 20, 90, 440, 22)
-    frame.notice = line(frame, 14, orange, 20, 114, 440, 20)
+    frame.sender = line(frame, 15, white, 20, 39, 440, 20)
+    frame.source = line(frame, 15, white, 20, 59, 440, 20)
+    frame.destination = line(frame, 16, gold, 20, 79, 440, 21)
+    frame.notice = line(frame, 14, orange, 20, 100, 440, 18)
+    frame.verification = line(frame, 14, orange, 20, 118, 440, 18)
+    frame.verification:SetText("Preflight will verify this route at the flight master.")
     actionButton(frame, "Accept", "accept", 20, 139)
     actionButton(frame, "Decline", "decline", 244, 139)
     actionButton(frame, "Trust for Party", "party", 20, 176)
@@ -107,6 +109,7 @@ local function showInvite(invite, layout)
     local timeText = duration and string.format("~%d:%02d", math.floor(duration / 60), duration % 60)
     frame.notice:SetText((timeText and "Flight time: " .. timeText .. "   " or "")
         .. (invite.replace and "Accepting replaces your queued flight." or ""))
+    frame.verification:SetShown(invite.pendingVerification == true)
     updateCountdown(frame)
     showPanel(frame, layout)
 end

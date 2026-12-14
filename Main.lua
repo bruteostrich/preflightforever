@@ -2,7 +2,7 @@ local addonName, ns = ...
 local M, A = ns.Model, ns.API
 local events = CreateFrame("Frame")
 ns.events = events
-ns.version = "0.7.2"
+ns.version = "0.7.3"
 local session = 0
 
 function ns.Print(message)
@@ -32,6 +32,7 @@ function ns.Refresh()
         if not ns.origin then
             if ns.ZoneConnections then
                 ns.origin, ns.distance, ns.departureInfo = ns.ZoneConnections.FindNearest(preview)
+                if ns.Party then ns.Party.NoteNearest(preview, ns.origin) end
             else
                 ns.origin, ns.distance = M.FindNearest(preview.nodes, preview.player, preview.faction)
             end
@@ -54,6 +55,22 @@ end
 
 local function recordTaxiSnapshot(live)
     M.RecordSnapshot(ns.db, live, time())
+    local queue = ns.db.queue
+    if queue and queue.pendingVerification and queue.mapID == live.mapID and queue.sourceID == live.sourceID then
+        for _, node in ipairs(live.nodes) do
+            if node.id == queue.destinationID then
+                if node.state == "UNREACHABLE" or node.transition or node.special then
+                    if ns.Party then ns.Party.ClearQueue(queue) end
+                    ns.db.queue = nil
+                    ns.Print("This flight master cannot offer the shared flight to " .. queue.destinationName .. ". Queue cleared.")
+                elseif node.state == "REACHABLE" then
+                    queue.pendingVerification = nil
+                    if ns.Party then ns.Party.Verified(queue) end
+                end
+                break
+            end
+        end
+    end
     if ns.Tracker then ns.Tracker.SetSnapshot(live) end
     ns.Refresh()
     if ns.Routes and ns.Routes.Compare then
@@ -81,21 +98,25 @@ end
 
 function ns.Queue(destination)
     if not ns.preview or not ns.origin then return end
-    return ns.QueueFrom(ns.origin, destination, ns.preview.mapID,
-        ns.departureInfo and ns.departureInfo.mode == "party-flight", ns.db.queue and ns.db.queue.partyZone)
+    local pin = ns.departureInfo and ns.departureInfo.mode == "party-flight"
+    return ns.QueueFrom(ns.origin, destination, ns.preview.mapID, pin and { partyZone = ns.db.queue and ns.db.queue.partyZone })
 end
 
 -- A party flight is bound to the sender's master, even if we are closer
--- to a different one. Both paths use local, verified flight point data.
-function ns.QueueFrom(source, destination, mapID, partyFlight, partyZone)
-    local allowed, problem = M.CanPlan(source, destination)
+-- to a different one. Never treat the sender's discovery as local proof.
+function ns.QueueFrom(source, destination, mapID, party)
+    local allowed, problem = M.CanPlan(source, destination, party and party.pendingVerification)
     if not allowed then ns.Print(problem); return end
     local queue, reason = M.NewQueue(source, destination, mapID, time())
     if not queue then ns.Print(reason); return end
-    if partyFlight then queue.partyFlight, queue.partyZone = true, partyZone end
+    if party then
+        queue.partyFlight, queue.partyZone = true, party.partyZone
+        queue.pendingVerification = party.pendingVerification
+    end
     ns.db.queue, ns.attempt = queue, nil
     if ns.Party then ns.Party.QueueChanged() end
     ns.Print("Queued " .. queue.destinationName .. " from " .. queue.sourceName .. ".")
+    if queue.pendingVerification then ns.Print("The flight master must confirm this destination before takeoff.") end
     ns.Refresh()
     return queue
 end
@@ -124,6 +145,7 @@ function ns.Depart()
     if not live then ns.Print(reason or "The flight map is not ready."); return end
     ns.live = live
     recordTaxiSnapshot(live)
+    if not ns.db.queue then return end
     local node
     node, reason = M.ResolveQueue(ns.db.queue, live, A.Context())
     if not node then ns.Print(reason); return end
@@ -184,11 +206,13 @@ local function onEvent(_, event, arg)
         if type(ns.db.showDestinationTooltips) ~= "boolean" then ns.db.showDestinationTooltips = true end
         local savedQueue = ns.db.queue
         ns.db.queue = nil
-        -- The departure may still be undiscovered; the destination must be known.
-        if type(savedQueue) == "table" and ns.db.learned[savedQueue.destinationID] == true then
+        -- Preserve an accepted party request awaiting its first live check.
+        local pending = type(savedQueue) == "table" and ns.Party and ns.Party.CanRestorePending(savedQueue)
+        if type(savedQueue) == "table" and (ns.db.learned[savedQueue.destinationID] == true or pending) then
             ns.db.queue = M.NewQueue({ id = savedQueue.sourceID, name = savedQueue.sourceName },
                 { id = savedQueue.destinationID, name = savedQueue.destinationName }, savedQueue.mapID, savedQueue.createdAt)
             if ns.db.queue and savedQueue.partyFlight == true then ns.db.queue.partyFlight = true end
+            if ns.db.queue and pending then ns.db.queue.pendingVerification = true end
             if ns.db.queue and ns.Party then ns.Party.RestoreQueue(ns.db.queue, savedQueue) end
         end
         if ns.Tracker then ns.Tracker.Init(ns.db) end
@@ -270,6 +294,7 @@ SlashCmdList.PREFLIGHT = function(message)
             ns.Print("Departure: " .. tostring(report.departure.mode or "unavailable")
                 .. (report.departure.reason and ("; " .. report.departure.reason) or ""))
         end
+        if ns.Party then ns.Party.Debug() end
         local audit = ns.db.lastRouteAudit
         if type(audit) == "table" then
             ns.Print("Last native route check at #" .. tostring(audit.sourceID) .. ": "

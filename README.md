@@ -41,7 +41,7 @@ Bundled flight-route data matches client build **1.60.1.71091**. After upgrading
 | `/pf auto` | Toggle automatic departure |
 | `/pf reset` | Reset layout, scales, button visibility, and positions |
 | `/pf status` | Print the queued route |
-| `/pf debug` | Print map, discovery, and native route-comparison diagnostics |
+| `/pf debug` | Print map, discovery, party zone and native route-comparison diagnostics |
 
 ## Sharing a flight with your party
 
@@ -49,7 +49,9 @@ Choose a destination, then click **Queue Party** beside the queued route. Prefli
 
 Everyone uses the sender's exact departure and destination. Members in the flight master's zone can join. **With 0.7.2 or later on both sides, members in the sender's zone can also join if the shared master is the sender's closest when they click Queue Party.** For example, if you're in Dun Morogh and Ironforge is your closest departure, players in both Dun Morogh and Ironforge can queue the flight. Players elsewhere show as **Out of zone**, even if they trust you.
 
-Each recipient must know the destination. Once accepted, the green pin and route preview use the **Party departure** in both eligible zones, even if another master is closer to the recipient. When you visit the shared master, Preflight checks the live route and fare and respects your Auto-depart setting and Shift override.
+Once accepted, the green pin and route preview use the **Party departure** in both eligible zones, even if another master is closer to the recipient. When you visit the shared master, Preflight checks the live route and fare and respects your Auto-depart setting and Shift override.
+
+**Before your first flight-master visit on a continent**, version 0.7.3 can accept a party invitation for an unverified destination. The sender sees **Queued (unverified)**. That destination stays red, cannot be selected on your own, and cannot be shared again until verified. If WoW already reports it as undiscovered, the invitation is skipped. If the shared master explicitly reports it as unreachable, Preflight clears the unverified queue without taking off.
 
 - **Accept** queues this one flight. **Decline** dismisses the invitation.
 - **Trust for Party** also accepts future requests from that player until either of you leaves the party or you reload or log out.

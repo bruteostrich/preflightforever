@@ -1,5 +1,21 @@
 # Preflight Forever changelog
 
+## 0.7.3
+
+**Update everyone in your party to 0.7.3 and type `/reload` before sharing a flight.**
+
+### Fewer false “Out of zone” responses
+
+Preflight now checks the sender's zone and closest flight master together. This fixes a case where separate map readings could disagree and exclude players standing in the same zone. For example, if you're together in Stranglethorn Vale and Darkshire in Duskwood is the sender's closest departure, the whole party can queue from Darkshire.
+
+### Queue before your first flight-master visit
+
+- If Preflight has no flight-master records for your character on that continent yet, you can accept a shared flight to an unverified destination. Your existing auto-accept preferences also apply.
+- The sender sees **Queued (unverified)** until the shared flight master confirms the route. Preflight checks the live fare before takeoff and still respects your Auto-depart setting and Shift override.
+- If the flight master reports the route as unreachable, Preflight clears the queue without taking off. Destinations WoW explicitly marks as undiscovered remain blocked. Accepting an invitation never unlocks a red pin.
+
+If a party request still fails, run `/pf debug` on both characters to compare the zones Preflight used for the last request.
+
 ## 0.7.2
 
 **Update everyone in your party to 0.7.2 and type `/reload` before sharing a flight** to use both fixes.

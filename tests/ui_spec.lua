@@ -552,6 +552,53 @@ test("party invites show the exact flight, time, replacement warning and four di
     end
 end)
 
+test("unverified invites explain the flight master check without hiding the replacement warning", function()
+    local h = partyHarness()
+    h.invite = { token = "first", sender = "Traveler", sourceName = "Darkshire, Duskwood",
+        destinationName = "Stormwind", expires = 130, replace = true, seconds = 251, pendingVerification = true }
+    h.ns.UI.UpdateParty()
+    local dialog = h.names.PreflightPartyInvite
+    equal(dialog.verification:IsShown(), true)
+    assert(dialog.verification:GetText():find("verify this route at the flight master"))
+    assert(dialog.notice:GetText():find("replaces") and dialog.notice:GetText():find("4:11"))
+    local verifyTop = -dialog.verification.points[1][3]
+    assert(verifyTop >= -dialog.notice.points[1][3] + dialog.notice:GetHeight())
+    assert(verifyTop + dialog.verification:GetHeight() < -h:button("Accept").points[1][3])
+    h.invite.pendingVerification = nil
+    h.ns.UI.UpdateParty()
+    equal(dialog.verification:IsShown(), false)
+end)
+
+test("unverified party queues stay red and unavailable for personal selection or sharing", function()
+    local h = partyHarness()
+    h:preview(false)
+    local node = h.ns.preview.nodes[2]
+    node.unverified, node.locked = true, true
+    local queue = h.ns.Model.NewQueue(h.ns.origin, node, h.ns.preview.mapID, 100)
+    queue.partyFlight, queue.pendingVerification = true, true
+    h.ns.db.queue = queue
+    h:render()
+    assert(h:hasText("QUEUED (unverified)  Origin  >  Centerville"))
+    local share = h:button("Queue Party")
+    equal(share:IsShown(), false)
+    equal(share:IsEnabled(), false)
+    h:click(share)
+    equal(h.shares, 0)
+    equal(#h:rows(), 0)
+    local pin = h:one(function(item) return item.node == node and item.icon end)
+    equal(pin.icon.texture, "Interface\\TaxiFrame\\UI-Taxi-Icon-Red")
+    equal(pin:IsEnabled(), false)
+    h:click(pin)
+    equal(#h.queued, 0)
+    h.launcher.scripts.OnEnter(h.launcher)
+    assert(h:tooltipHas("at the flight master before takeoff"))
+    queue.pendingVerification, node.unverified, node.locked, node.learned = nil, nil, false, true
+    h:render()
+    assert(h:hasText("QUEUED  Origin  >  Centerville"))
+    equal(share:IsShown(), true)
+    equal(pin:IsEnabled(), true)
+end)
+
 test("replacing an invitation during a click cannot grant trust to a different player", function()
     local h = partyHarness()
     h.invite = { token = "first", sender = "Player", sourceName = "Ironforge", destinationName = "Southshore", expires = 130 }

@@ -101,15 +101,18 @@ function Model.FindNearest(nodes, player, faction)
     end
 end
 
--- The adapter resolves verified discovery from native observations/imports.
--- Destinations must be known; the departure may be undiscovered, since it is
--- learned on arrival. Departure is checked live at the flight master.
-function Model.CanPlan(source, destination)
+-- Personal selections always require proof. Only a party invitation before
+-- the first sync can defer an unverified destination to the live taxi map.
+function Model.CanPlan(source, destination, pendingVerification)
     if type(source) ~= "table" or not identifier(source.id) then
         return false, "No departure flight master is available here."
     end
-    if type(destination) ~= "table" or not identifier(destination.id)
-        or destination.learned ~= true or destination.locked then
+    if type(destination) ~= "table" or not identifier(destination.id) then
+        return false, "Discover that flight point first."
+    end
+    local deferred = pendingVerification == true and destination.unverified == true
+        and destination.remoteKnown ~= false and not destination.special
+    if not deferred and (destination.learned ~= true or destination.locked) then
         return false, "Discover that flight point first."
     end
     if source.id == destination.id then
