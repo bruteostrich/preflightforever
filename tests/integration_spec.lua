@@ -85,6 +85,14 @@ local function harness(options)
         ResetPosition = function() h.reset = true end,
     }
     assert(loadfile("Model.lua"))("PreflightForever", ns)
+    if options.tracker then
+        GetTime = function() return h.now end
+        hooksecurefunc = function(name, callback)
+            equal(name, "TakeTaxiNode")
+            h.taxiHook = callback
+        end
+        assert(loadfile("Tracker.lua"))("PreflightForever", ns)
+    end
     assert(loadfile("Main.lua"))("PreflightForever", ns)
     function h:event(name, arg)
         self.ns.events.scripts.OnEvent(self.ns.events, name, arg)
@@ -318,6 +326,56 @@ test("holding Shift at interaction time suppresses departure after release", fun
     equal(#h.takes, 0)
     equal(h.ns.db.queue, queue)
     assert(h:said("skipped"))
+end)
+
+test("taking the queued flight on the native map prevents a second trip on the next visit", function()
+    for _, shift in ipairs({ true, false }) do
+        local h = harness({ tracker = true })
+        h.shift, h.ns.db.autoDepart = shift, shift
+        local queued = h:queue()
+        h:event("TAXIMAP_OPENED")
+        h:advance(0.2)
+        h:event("TAXIMAP_CLOSED")
+        h.taxiHook(7)
+        h:advance(0.4)
+        equal(h.ns.db.queue, queued)
+        h.context.onTaxi = true
+        h:advance(0.3)
+        equal(h.ns.db.queue, nil)
+        equal(h.hideCount, 1)
+        h.context.onTaxi, h.shift, h.ns.db.autoDepart = false, false, true
+        h:event("TAXIMAP_OPENED")
+        h:advance(1)
+        equal(#h.takes, 0)
+    end
+end)
+
+test("a new interaction does not match a manual slot using the previous master's map", function()
+    local h = harness({ tracker = true })
+    h.shift = true
+    local queued = h:queue()
+    h:event("TAXIMAP_OPENED")
+    h:advance(0.2)
+    h:event("TAXIMAP_CLOSED")
+    h:event("TAXIMAP_OPENED")
+    h:event("TAXIMAP_CLOSED")
+    h.taxiHook(7)
+    h.context.onTaxi = true
+    h:advance(1)
+    equal(h.ns.db.queue, queued)
+end)
+
+test("a delayed map read cannot automatically take a replacement queue", function()
+    local h = harness()
+    local before = h:queue()
+    h:event("TAXIMAP_OPENED")
+    local after = h:queue()
+    assert(before ~= after)
+    h:advance(1)
+    equal(#h.takes, 0)
+    equal(h.ns.db.queue, after)
+    h.ns.Depart()
+    equal(#h.takes, 1)
 end)
 
 test("late flight data is retried and taken once it becomes available", function()

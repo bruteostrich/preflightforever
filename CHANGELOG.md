@@ -1,5 +1,20 @@
 # Preflight Forever changelog
 
+## 0.7.4
+
+**Update everyone in your party to 0.7.4 and type `/reload` to get all five fixes.**
+
+### Changing a shared flight
+
+- Clicking the same route again keeps the party's replies and the link to everyone who accepted. **Clear queue** still clears their matching flights.
+- When you choose a different route after sharing, **Update party** clears the previous shared flight and sends a new invitation. **Just me** changes your own flight and lets everyone who accepted keep the original. **Cancel** keeps the current plan. Auto-depart waits while you decide.
+
+### Preventing surprise departures
+
+- If you or the person who invited you leaves the party, Preflight clears your accepted flight immediately. You have 30 seconds to choose **Keep flight** to save it as a personal queue.
+- If you hold Shift or turn off Auto-depart and take your queued flight on the native map, Preflight now clears your queue once you're airborne. Taking a different flight leaves it alone.
+- A shared flight awaiting verification stays unverified across `/reload`, even if you visit a different flight master first. Only the queued departure can confirm or reject that route.
+
 ## 0.7.3
 
 **Update everyone in your party to 0.7.3 and type `/reload` before sharing a flight.**

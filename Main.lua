@@ -2,7 +2,7 @@ local addonName, ns = ...
 local M, A = ns.Model, ns.API
 local events = CreateFrame("Frame")
 ns.events = events
-ns.version = "0.7.3"
+ns.version = "0.7.4"
 local session = 0
 
 function ns.Print(message)
@@ -62,9 +62,9 @@ local function recordTaxiSnapshot(live)
                 if node.state == "UNREACHABLE" or node.transition or node.special then
                     if ns.Party then ns.Party.ClearQueue(queue) end
                     ns.db.queue = nil
-                    ns.Print("This flight master cannot offer the shared flight to " .. queue.destinationName .. ". Queue cleared.")
+                    ns.Print("This flight master cannot offer the flight to " .. queue.destinationName .. ". Queue cleared.")
                 elseif node.state == "REACHABLE" then
-                    queue.pendingVerification = nil
+                    queue.pendingVerification, queue.keptPending = nil, nil
                     if ns.Party then ns.Party.Verified(queue) end
                 end
                 break
@@ -88,7 +88,12 @@ function ns.Toggle()
 end
 
 function ns.Cancel()
-    if not ns.db or not ns.db.queue then return end
+    if not ns.db then return end
+    if not ns.db.queue then
+        local change = ns.Party and ns.Party.GetChange()
+        if change then ns.Party.RespondChange(change.token, "clear") end
+        return
+    end
     if ns.Party then ns.Party.ClearQueue(ns.db.queue) end
     ns.db.queue, ns.attempt = nil, nil
     if ns.Party then ns.Party.QueueChanged() end
@@ -98,13 +103,13 @@ end
 
 function ns.Queue(destination)
     if not ns.preview or not ns.origin then return end
-    local pin = ns.departureInfo and ns.departureInfo.mode == "party-flight"
-    return ns.QueueFrom(ns.origin, destination, ns.preview.mapID, pin and { partyZone = ns.db.queue and ns.db.queue.partyZone })
+    return ns.QueueFrom(ns.origin, destination, ns.preview.mapID)
 end
 
 -- A party flight is bound to the sender's master, even if we are closer
 -- to a different one. Never treat the sender's discovery as local proof.
 function ns.QueueFrom(source, destination, mapID, party)
+    if ns.attempt then ns.Print("Wait for the current departure to finish."); return end
     local allowed, problem = M.CanPlan(source, destination, party and party.pendingVerification)
     if not allowed then ns.Print(problem); return end
     local queue, reason = M.NewQueue(source, destination, mapID, time())
@@ -112,7 +117,13 @@ function ns.QueueFrom(source, destination, mapID, party)
     if party then
         queue.partyFlight, queue.partyZone = true, party.partyZone
         queue.pendingVerification = party.pendingVerification
+    elseif ns.Party and ns.db.queue and ns.db.queue.partyShare then
+        return ns.Party.ProposeChange(queue)
     end
+    return ns.CommitQueue(queue)
+end
+
+function ns.CommitQueue(queue)
     ns.db.queue, ns.attempt = queue, nil
     if ns.Party then ns.Party.QueueChanged() end
     ns.Print("Queued " .. queue.destinationName .. " from " .. queue.sourceName .. ".")
@@ -121,31 +132,56 @@ function ns.QueueFrom(source, destination, mapID, party)
     return queue
 end
 
+-- Taking a flight consumes only our own queue. In particular, it must
+-- never send the party-wide cancellation used by Clear queue.
+local function departed(queue)
+    if ns.db.queue ~= queue then return end
+    ns.db.queue = nil
+    if ns.Party then ns.Party.Departed() end
+    ns.Print("Departing for " .. queue.destinationName .. ".")
+    ns.UI.Hide()
+    ns.Refresh()
+end
+
+function ns.ManualDepartureConfirmed(queue)
+    if queue and not ns.attempt then departed(queue) end
+end
+
 local function finishAttempt(attempt, tries)
     if ns.attempt ~= attempt then return end
     if A.Context().onTaxi == true then
-        if ns.db.queue == attempt.queue then ns.db.queue = nil end
         ns.attempt = nil
-        ns.Print("Departing for " .. attempt.queue.destinationName .. ".")
-        ns.UI.Hide()
-        ns.Refresh()
+        departed(attempt.queue)
     elseif tries < 15 then
         C_Timer.After(0.2, function() finishAttempt(attempt, tries + 1) end)
     else
         ns.attempt = nil
+        if ns.Party then ns.Party.CheckMembership() end
+        if ns.db.queue ~= attempt.queue then return end
         ns.Print("Departure was not confirmed. Your destination is still queued; select it on the flight map or speak to the flight master again.")
         ns.Refresh()
     end
 end
 
+local function readyToDepart()
+    if not ns.db.queue or ns.attempt then return false end
+    if ns.Party and (not ns.Party.CheckMembership() or ns.Party.GetChange()) then
+        if ns.db.queue and not ns.Party.GetChange() then
+            ns.Print("Waiting for your party roster. Try again when the sender is visible in your party.")
+        end
+        return false
+    end
+    return true
+end
+
 function ns.Depart()
-    if not ns.taxiOpen or not ns.db.queue or ns.attempt then return end
+    if not ns.taxiOpen or not readyToDepart() then return end
     -- Slots, reachability and fare are read again immediately before taking off.
     local live, reason = A.GetLive()
     if not live then ns.Print(reason or "The flight map is not ready."); return end
     ns.live = live
     recordTaxiSnapshot(live)
-    if not ns.db.queue then return end
+    if not readyToDepart() then return end
     local node
     node, reason = M.ResolveQueue(ns.db.queue, live, A.Context())
     if not node then ns.Print(reason); return end
@@ -165,12 +201,12 @@ function ns.Depart()
     finishAttempt(attempt, 0)
 end
 
-local function readTaxiMap(token, tries, skip)
+local function readTaxiMap(token, tries, skip, original)
     if token ~= session or not ns.taxiOpen then return end
     local live, reason = A.GetLive()
     if not live then
         if tries < 10 then
-            C_Timer.After(0.1, function() readTaxiMap(token, tries + 1, skip) end)
+            C_Timer.After(0.1, function() readTaxiMap(token, tries + 1, skip, original) end)
         elseif ns.db.queue then
             ns.Print(reason or "Flight data is unavailable. Your destination is still queued.")
         end
@@ -178,7 +214,7 @@ local function readTaxiMap(token, tries, skip)
     end
     ns.live = live
     recordTaxiSnapshot(live)
-    if not ns.db.queue then return end
+    if ns.db.queue ~= original or not readyToDepart() then return end
     if skip then
         ns.Print("Automatic departure skipped while Shift is held. Your destination is still queued.")
         return
@@ -226,11 +262,14 @@ local function onEvent(_, event, arg)
     elseif event == "TAXIMAP_OPENED" then
         session = session + 1
         ns.taxiOpen, ns.live = true, nil
+        if ns.Tracker then ns.Tracker.SetSnapshot(nil) end
         if ns.Party then ns.Party.CloseInvite("busy") end
         local skip = IsShiftKeyDown()
-        local token = session
-        -- Wait until Blizzard has populated the current taxi interaction.
-        C_Timer.After(0.1, function() readTaxiMap(token, 0, skip) end)
+        -- A choice made while the taxi map loads must not launch a new
+        -- queue or the previous shared route through this delayed read.
+        local token, original = session, ns.db.queue
+        if ns.Party and ns.Party.GetChange() then original = nil end
+        C_Timer.After(0.1, function() readTaxiMap(token, 0, skip, original) end)
     elseif event == "TAXIMAP_CLOSED" then
         session = session + 1
         ns.taxiOpen, ns.live = false, nil
@@ -245,7 +284,7 @@ local function onEvent(_, event, arg)
             end
         end
     elseif event == "GOSSIP_SHOW" then
-        if ns.db.queue and ns.db.autoDepart and not IsShiftKeyDown() and A.OpenTaxiGossip then
+        if ns.db.autoDepart and not IsShiftKeyDown() and A.OpenTaxiGossip and readyToDepart() then
             A.OpenTaxiGossip()
         end
     elseif event == "PLAYER_CONTROL_LOST" then

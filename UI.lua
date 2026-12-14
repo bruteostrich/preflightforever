@@ -485,8 +485,11 @@ function UI.UpdateParty()
     if not partyButton or not layout then return end
     local queue = ns.db.queue
     local show = ns.Party and queue and not queue.pendingVerification and ns.Party.IsGrouped() or false
+    local deciding = ns.Party and ns.Party.GetChange()
     partyButton:SetShown(show)
-    partyButton:SetEnabled(show and not ns.attempt)
+    partyButton:SetEnabled(show and not ns.attempt and not deciding)
+    local ready = ns.taxiOpen and queue and ns.live and ns.Model.ResolveQueue(queue, ns.live, ns.API.Context())
+    depart:SetEnabled(ready ~= nil and ready ~= false and not ns.attempt and not deciding)
     local reserved = show and (partyButton:GetWidth() + layout.gap) or 0
     queueText:SetWidth(layout.width - 2 * layout.padding - reserved)
     if ns.PartyUI and ns.Party then ns.PartyUI.Update(layout) end
@@ -691,8 +694,6 @@ function UI.Render(preview, origin, distance, reason)
     end
     cancel:SetEnabled(queue ~= nil)
     UI.UpdateParty()
-    local ready = ns.taxiOpen and queue and ns.live and ns.Model.ResolveQueue(queue, ns.live, ns.API.Context())
-    depart:SetEnabled(ready ~= nil and ready ~= false and not ns.attempt)
     playerPin:Hide()
     if not preview then
         mapWaiting, hasMapArt = false, false

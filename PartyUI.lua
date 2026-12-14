@@ -2,7 +2,7 @@ local _, ns = ...
 local PartyUI = {}
 ns.PartyUI = PartyUI
 
-local inviteFrame, reportFrame
+local inviteFrame, reportFrame, replaceFrame, leftFrame, activePanel
 local gold = { 1, 0.82, 0.26 }
 local white = { 0.94, 0.95, 0.97 }
 local grey = { 0.72, 0.76, 0.82 }
@@ -24,9 +24,18 @@ local function line(parent, size, color, x, y, width, height, align)
     return label
 end
 
--- Both windows live on UIParent so replies and requests also work while the
+local function hidePanel()
+    if not activePanel then return end
+    activePanel.token = nil
+    activePanel:Hide()
+    activePanel = nil
+end
+
+-- Party windows live on UIParent so replies and requests also work while the
 -- map is closed. Scale the entire panel to keep buttons in step with the text.
 local function showPanel(frame, layout)
+    if activePanel ~= frame then hidePanel() end
+    activePanel = frame
     local fit = math.min(layout.fontScale, layout.availableWidth / frame:GetWidth(),
         layout.availableHeight / frame:GetHeight())
     frame:SetScale(layout.scale * fit)
@@ -54,17 +63,17 @@ local function panel(name, title, width, height)
     return frame
 end
 
-local function actionButton(frame, caption, action, x, y)
+local function actionButton(frame, caption, action, x, y, width)
     local button = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
     button:SetPoint("TOPLEFT", x, -y)
-    button:SetSize(216, 30)
+    button:SetSize(width or 216, 30)
     button:SetText(caption)
     -- A request may expire or be replaced between mouse-down and mouse-up.
     button:SetScript("OnMouseDown", function(self) self.pressedToken = frame.token end)
     button:SetScript("OnClick", function(self)
         local pressed = self.pressedToken
         self.pressedToken = nil
-        if pressed == frame.token and pressed then ns.Party.Respond(pressed, action) end
+        if pressed == frame.token and pressed then frame.respond(pressed, action) end
     end)
 end
 
@@ -77,7 +86,8 @@ local function updateCountdown(frame)
 end
 
 local function createInvite()
-    local frame = panel("PreflightPartyInvite", "Party flight request", 480, 302)
+    local frame = panel("PreflightPartyInvite", "Party flight request", 480, 324)
+    frame.respond = ns.Party.Respond
     frame:SetPoint("CENTER", UIParent, "CENTER")
     frame.timer = line(frame, 15, grey, 380, 15, 80, 24, "RIGHT")
     frame.sender = line(frame, 15, white, 20, 39, 440, 20)
@@ -90,10 +100,40 @@ local function createInvite()
     actionButton(frame, "Decline", "decline", 244, 139)
     actionButton(frame, "Trust for Party", "party", 20, 176)
     actionButton(frame, "Always Trust", "always", 244, 176)
-    line(frame, 13, white, 20, 210, 440, 22):SetText(
-        "The sender can clear this shared flight before you depart.")
-    line(frame, 13, grey, 20, 233, 440, 52):SetText(
+    line(frame, 13, white, 20, 210, 440, 42):SetText(
+        "The sender can clear this flight. If either of you leaves the party, it clears unless you keep it.")
+    line(frame, 13, grey, 20, 255, 440, 52):SetText(
         "Trust also accepts future requests from this player. Party trust ends when either leaves the party or you reload or log out. Remove permanent trust in Settings.")
+    frame:SetScript("OnUpdate", updateCountdown)
+    return frame
+end
+
+local function createReplace()
+    local frame = panel("PreflightPartyReplace", "Change the shared flight?", 480, 248)
+    frame.respond = ns.Party.RespondChange
+    frame:SetPoint("CENTER", UIParent, "CENTER")
+    frame.previous = line(frame, 15, white, 20, 39, 440, 40)
+    frame.route = line(frame, 15, gold, 20, 79, 440, 40)
+    line(frame, 14, orange, 20, 121, 440, 38):SetText(
+        "Update party clears the old shared flight and invites everyone to the new one.")
+    line(frame, 14, white, 20, 159, 440, 38):SetText(
+        "Just me changes your flight. Anyone who accepted keeps the old flight.")
+    actionButton(frame, "Update party", "update", 20, 200, 140)
+    actionButton(frame, "Just me", "personal", 170, 200, 140)
+    actionButton(frame, "Cancel", "cancel", 320, 200, 140)
+    return frame
+end
+
+local function createLeft()
+    local frame = panel("PreflightPartyLeft", "Shared flight cleared", 480, 174)
+    frame.respond = ns.Party.RespondChange
+    frame:SetPoint("CENTER", UIParent, "CENTER")
+    frame.timer = line(frame, 15, grey, 380, 15, 80, 24, "RIGHT")
+    frame.route = line(frame, 15, gold, 20, 39, 440, 40)
+    line(frame, 14, white, 20, 81, 440, 38):SetText(
+        "You and the sender are no longer in the same party. Keep this flight in your personal queue?")
+    actionButton(frame, "Keep flight", "keep", 20, 126)
+    actionButton(frame, "Dismiss", "clear", 244, 126)
     frame:SetScript("OnUpdate", updateCountdown)
     return frame
 end
@@ -150,13 +190,25 @@ local function showReport(report, layout)
 end
 
 function PartyUI.Update(layout)
-    local invite, report = ns.Party.GetInvite(), ns.Party.GetReport()
-    if invite then
-        if reportFrame then reportFrame:Hide() end
+    local change, invite, report = ns.Party.GetChange(), ns.Party.GetInvite(), ns.Party.GetReport()
+    local kind = change and change.kind
+    if kind == "replace" then
+        replaceFrame = replaceFrame or createReplace()
+        replaceFrame.token = change.token
+        replaceFrame.previous:SetText("Shared: " .. change.oldSourceName .. " > " .. change.oldDestinationName)
+        replaceFrame.route:SetText("New: " .. change.sourceName .. " > " .. change.destinationName)
+        showPanel(replaceFrame, layout)
+    elseif kind == "left" then
+        leftFrame = leftFrame or createLeft()
+        leftFrame.token, leftFrame.expires = change.token, change.expires
+        leftFrame.route:SetText(change.sourceName .. " > " .. change.destinationName)
+        updateCountdown(leftFrame)
+        showPanel(leftFrame, layout)
+    elseif invite then
         showInvite(invite, layout)
+    elseif report then
+        showReport(report, layout)
     else
-        if inviteFrame then inviteFrame:Hide() end
-        if report then showReport(report, layout)
-        elseif reportFrame then reportFrame:Hide() end
+        hidePanel()
     end
 end

@@ -72,6 +72,15 @@ local function harness(noHook)
     function h:take(slot)
         for _, hook in ipairs(self.hooks) do hook(slot or 2) end
     end
+    function h:queue()
+        self.db.queue = assert(ns.Model.NewQueue(self.live.nodes[1], self.live.nodes[2], self.live.mapID, self.now))
+        return self.db.queue
+    end
+    h.confirmations = {}
+    ns.ManualDepartureConfirmed = function(queue)
+        h.confirmations[#h.confirmations + 1] = queue
+        if h.db.queue == queue then h.db.queue = nil end
+    end
     function h:duration()
         return self.ns.Model.GetRoute(self.db, 1415, 10, 20).duration
     end
@@ -94,6 +103,94 @@ test("native flight is measured only after confirmed takeoff and endpoint landin
     equal(h.saved, 1)
     h:advance(1)
     equal(h.saved, 1)
+end)
+
+test("manual selection fulfills an exact queue only once after confirmed takeoff", function()
+    local h = harness()
+    local queue = h:queue()
+    queue.partySender, queue.partyAccepted = "Player-1", "shared"
+    h.T.CloseInteraction()
+    h:take()
+    h:advance(0.8)
+    equal(h.db.queue, queue)
+    equal(#h.confirmations, 0)
+    h:fly(5)
+    equal(#h.confirmations, 1)
+    equal(h.confirmations[1], queue)
+    equal(h.db.queue, nil)
+    near(h:duration(), 5)
+end)
+
+test("manual departure works without route or speed data and survives a failed timing measurement", function()
+    for _, missing in ipairs({ "route", "speed", "changed speed" }) do
+        local h = harness()
+        local queue = h:queue()
+        if missing == "route" then h.live.nodes[2].route = nil end
+        if missing == "speed" then h.factor = nil end
+        h:take()
+        if missing == "changed speed" then h.factor = 1.2 end
+        h:advance(0.4)
+        h:fly(5)
+        equal(h.confirmations[1], queue)
+        equal(h.db.queue, nil)
+        equal(h.saved, 0)
+    end
+end)
+
+test("only the selected live map, departure and reachable destination can fulfill a queue", function()
+    for _, change in ipairs({
+        function(h) h.db.queue.mapID = 1414 end,
+        function(h) h.db.queue.sourceID = 11 end,
+        function(h) h.db.queue.destinationID = 21 end,
+        function(h) h.live.nodes[2].slot = 7 end,
+        function(h) h.live.nodes[2].state = "UNREACHABLE" end,
+        function(h) h.live.nodes[2].special = true end,
+        function(h) h.live.nodes[2].transition = true end,
+        function(h) h.live.nodes[3] = { id = 30, slot = 2, state = "REACHABLE" } end,
+        function(h) h.T.CloseInteraction(); h:advance(0.6) end,
+    }) do
+        local h = harness()
+        local queue = h:queue()
+        change(h)
+        h:take()
+        h:fly(5)
+        equal(#h.confirmations, 0)
+        equal(h.db.queue, queue)
+    end
+end)
+
+test("unconfirmed takeoff, replacement, a second selection and reset invalidate a pending manual match", function()
+    for _, change in ipairs({
+        function(h) h:advance(3.5) end,
+        function(h) h.context.onTaxi = nil; h:advance(3.5) end,
+        function(h) h:queue() end,
+        function(h) h.live.nodes[3] = { id = 30, slot = 3, state = "REACHABLE" }; h:take(3) end,
+        function(h) h.T.Reset() end,
+        function(h) h.T.CancelPending() end,
+        function(h) h.T.CloseInteraction(); h.T.SetSnapshot(h.live) end,
+    }) do
+        local h = harness()
+        h:queue()
+        h:take()
+        change(h)
+        local current = h.db.queue
+        h:fly(5)
+        equal(#h.confirmations, 0)
+        equal(h.db.queue, current)
+    end
+end)
+
+test("the automatic departure controller owns its confirmation even when the secure hook runs", function()
+    local h = harness()
+    local queue = h:queue()
+    h.ns.attempt = { queue = queue }
+    h.T.BeforeTake(h.live, 2)
+    h:take()
+    h.ns.attempt = nil
+    h:fly(5)
+    equal(#h.confirmations, 0)
+    equal(h.db.queue, queue)
+    near(h:duration(), 5)
 end)
 
 test("explicit departure works without a secure hook", function()

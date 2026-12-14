@@ -456,6 +456,11 @@ local function partyHarness()
         Share = function() h.shares = h.shares + 1 end,
         GetInvite = function() return h.invite end,
         GetReport = function() return h.report end,
+        GetChange = function() return h.change end,
+        RespondChange = function(token, action)
+            h.changeToken, h.changeAction, h.change = token, action, nil
+            h.ns.UI.UpdateParty()
+        end,
         Respond = function(token, action)
             h.token, h.action, h.invite = token, action, nil
             h.ns.UI.UpdateParty()
@@ -543,6 +548,7 @@ test("party invites show the exact flight, time, replacement warning and four di
         equal(dialog.source:GetText(), "From: Ironforge")
         equal(dialog.destination:GetText(), "To: Southshore")
         assert(dialog.notice:GetText():find("4:25") and dialog.notice:GetText():find("replaces"))
+        assert(h:hasText("The sender can clear this flight. If either of you leaves the party, it clears unless you keep it."))
         local button = h:button(text)
         button.scripts.OnMouseDown(button)
         h:click(button)
@@ -550,6 +556,91 @@ test("party invites show the exact flight, time, replacement warning and four di
         equal(h.action, action)
         equal(dialog:IsShown(), false)
     end
+end)
+
+test("a change to a shared route shows both flights and three explicit choices above the planner", function()
+    local h = partyHarness()
+    h:preview()
+    h:click(h:rows()[1])
+    h.ns.UI.Show()
+    h.report = { sourceName = "Ironforge", destinationName = "Southshore", rows = {} }
+    h.ns.UI.UpdateParty()
+    local report = h.names.PreflightPartyReport
+    for caption, action in pairs({ ["Update party"] = "update", ["Just me"] = "personal", Cancel = "cancel" }) do
+        local token = {}
+        h.change = { kind = "replace", token = token, oldSourceName = "Ironforge", oldDestinationName = "Southshore",
+            sourceName = "Stormwind", destinationName = "Southshore" }
+        h.ns.UI.UpdateParty()
+        local dialog = h.names.PreflightPartyReplace
+        equal(dialog:IsShown(), true)
+        equal(dialog.parent, UIParent)
+        equal(dialog.strata, "DIALOG")
+        equal(h:button("Queue Party"):IsEnabled(), false)
+        equal(report:IsShown(), false)
+        equal(dialog.previous:GetText(), "Shared: Ironforge > Southshore")
+        equal(dialog.route:GetText(), "New: Stormwind > Southshore")
+        local button = h:button(caption)
+        button.scripts.OnMouseDown(button)
+        h:click(button)
+        equal(h.changeToken, token)
+        equal(h.changeAction, action)
+        equal(dialog:IsShown(), false)
+        equal(report:IsShown(), true)
+        equal(h:button("Queue Party"):IsEnabled(), true)
+    end
+end)
+
+test("a cleared party flight can be kept or dismissed with the planner closed", function()
+    local h = partyHarness()
+    h.grouped = false
+    h.ns.db.uiScale, h.ns.db.textScale = 1.25, 1.5
+    h.ns.UI.ApplySettings()
+    for caption, action in pairs({ ["Keep flight"] = "keep", Dismiss = "clear" }) do
+        local token = {}
+        h.change = { kind = "left", token = token, sourceName = "Darkshire", destinationName = "Stormwind",
+            expires = h.now + 30 }
+        h.ns.UI.UpdateParty()
+        local dialog = h.names.PreflightPartyLeft
+        equal(h.window:IsShown(), false)
+        equal(dialog:IsShown(), true)
+        equal(dialog.parent, UIParent)
+        near(dialog:GetScale(), 1.25 * 1.5)
+        equal(dialog.route:GetText(), "Darkshire > Stormwind")
+        equal(dialog.timer:GetText(), "30s")
+        h.now = h.now + 7
+        dialog.scripts.OnUpdate(dialog, 7)
+        equal(dialog.timer:GetText(), "23s")
+        local button = h:button(caption)
+        button.scripts.OnMouseDown(button)
+        h:click(button)
+        equal(h.changeToken, token)
+        equal(h.changeAction, action)
+        equal(dialog:IsShown(), false)
+    end
+end)
+
+test("changing or expiring a party decision during a click cannot apply the stale choice", function()
+    local h = partyHarness()
+    h.change = { kind = "replace", token = {}, oldSourceName = "Ironforge", oldDestinationName = "Southshore",
+        sourceName = "Ironforge", destinationName = "Stormwind" }
+    h.ns.UI.UpdateParty()
+    local update = h:button("Update party")
+    update.scripts.OnMouseDown(update)
+    h.change.token, h.change.destinationName = {}, "Darkshire"
+    h.ns.UI.UpdateParty()
+    h:click(update)
+    equal(h.changeToken, nil)
+    equal(h.names.PreflightPartyReplace.route:GetText(), "New: Ironforge > Darkshire")
+    h.change = { kind = "left", token = {}, sourceName = "Ironforge", destinationName = "Southshore", expires = 130 }
+    h.ns.UI.UpdateParty()
+    equal(h.names.PreflightPartyReplace:IsShown(), false)
+    local keep = h:button("Keep flight")
+    keep.scripts.OnMouseDown(keep)
+    h.now, h.change = 130, nil
+    h.ns.UI.UpdateParty()
+    h:click(keep)
+    equal(h.changeToken, nil)
+    equal(h.names.PreflightPartyLeft:IsShown(), false)
 end)
 
 test("unverified invites explain the flight master check without hiding the replacement warning", function()

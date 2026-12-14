@@ -6,7 +6,7 @@ ns.Party = Party
 -- R acknowledges that request, and C withdraws an unanswered invitation.
 -- X clears a shared queue, D reports a local clear, V confirms a live route.
 local prefix, lifetime = "PreflightF1", 30
-local frame, registered, invite, report
+local frame, registered, invite, report, change, restoring
 local recentDeparture, lastSent, lastReceived
 local sessionTrust, seen = {}, {}
 local sequence, nextShare = 0, 0
@@ -113,6 +113,10 @@ function Party.GetInvite()
     return invite
 end
 
+function Party.GetChange()
+    return change
+end
+
 function Party.GetReport()
     if report and not report.dismissed then return report end
 end
@@ -159,6 +163,7 @@ end
 
 function Party.RestoreQueue(queue, saved)
     queue.partyShare = validShare(saved.partyShare)
+    if queue.pendingVerification and saved.keptPending == true then queue.keptPending = true end
     if queue.partyFlight and validZone(saved.partyZone) then queue.partyZone = saved.partyZone end
     if queue.partyFlight and type(saved.partySender) == "string" and validShare(saved.partyAccepted) then
         queue.partySender, queue.partyAccepted = saved.partySender, saved.partyAccepted
@@ -166,9 +171,13 @@ function Party.RestoreQueue(queue, saved)
 end
 
 function Party.CanRestorePending(saved)
-    return saved.partyFlight == true and saved.pendingVerification == true
+    -- Other masters can report this point as either known or unreachable.
+    -- Neither answers whether the queued departure offers this flight.
+    if saved.pendingVerification ~= true then return false end
+    if saved.keptPending == true and not saved.partyFlight then return true end
+    return saved.partyFlight == true
         and type(saved.partySender) == "string" and saved.partySender ~= ""
-        and validShare(saved.partyAccepted) ~= nil and ns.db.learned[saved.destinationID] == nil
+        and validShare(saved.partyAccepted) ~= nil
 end
 
 function Party.ClearQueue(queue)
@@ -188,9 +197,70 @@ function Party.Verified(queue)
 end
 
 function Party.QueueChanged()
+    change = nil
     withdraw()
     Party.CloseInvite("busy")
     update()
+end
+
+function Party.Departed()
+    change = nil
+    update()
+end
+
+-- A repeat selection by the organizer is still the same shared queue.
+-- A different route stays a proposal until the organizer chooses its scope.
+function Party.ProposeChange(proposed)
+    local current = ns.db.queue
+    if current.mapID == proposed.mapID and current.sourceID == proposed.sourceID
+        and current.destinationID == proposed.destinationID then
+        change = nil
+        update()
+        return current
+    end
+    Party.CloseInvite("busy")
+    change = { kind = "replace", token = {}, previous = current, proposed = proposed,
+        oldSourceName = current.sourceName, oldDestinationName = current.destinationName,
+        sourceName = proposed.sourceName, destinationName = proposed.destinationName }
+    update()
+end
+
+function Party.RespondChange(token, action)
+    local choice = change
+    if not choice or choice.token ~= token then return end
+    if choice.kind == "left" then
+        if action ~= "keep" and action ~= "clear" then return end
+        change = nil
+        if action == "keep" and GetTime() < choice.expires and not ns.db.queue and not ns.attempt then
+            local queue = choice.previous
+            queue.partyAccepted, queue.partySender, queue.partyShare = nil, nil, nil
+            queue.partyFlight, queue.partyZone = nil, nil
+            queue.keptPending = queue.pendingVerification
+            ns.CommitQueue(queue)
+        else
+            update()
+        end
+        return
+    end
+    if action == "cancel" or choice.previous ~= ns.db.queue or ns.attempt then
+        change = nil
+        update()
+        return
+    end
+    if action == "update" then
+        -- Never lose the cancellation link on a failed send. X also
+        -- withdraws outstanding invitations for the old share.
+        if not next(roster()) or not send("X:" .. choice.previous.partyShare) then
+            ns.Print("Could not update the party. Your original shared flight is still queued.")
+            return
+        end
+        report = nil
+        ns.CommitQueue(choice.proposed)
+        nextShare = 0
+        Party.Share(true)
+    elseif action == "personal" then
+        ns.CommitQueue(choice.proposed)
+    end
 end
 
 local function setStatus(row, code, label)
@@ -240,9 +310,9 @@ local function requestZone(id)
     if validZone(zone) then return zone end
 end
 
-function Party.Share()
+function Party.Share(replacing)
     local queue = ns.db.queue
-    if not queue or queue.pendingVerification or not Party.IsGrouped() or ns.attempt then return end
+    if not queue or queue.pendingVerification or not Party.IsGrouped() or ns.attempt or change then return end
     if GetTime() < nextShare then
         ns.Print("Wait a moment before sharing another flight.")
         return
@@ -266,7 +336,8 @@ function Party.Share()
     nextShare = GetTime() + 2
     if not send(table.concat({ "Q", id, queue.mapID, queue.sourceID, queue.destinationID }, ":")) then
         report = nil
-        ns.Print("Could not send the party flight request. Check your party and try again.")
+        ns.Print(replacing and "Sent the cancellation, but the new invitation failed. Click Queue Party to try again."
+            or "Could not send the party flight request. Check your party and try again.")
         update()
         return
     end
@@ -424,7 +495,7 @@ local function receive(member, id, mapID, sourceID, destinationID)
         expires = GetTime() + lifetime - math.max(age, 0) }
     local source, destination, preview = resolve(request)
     if not source then reply(request, destination); return end
-    if invite then reply(request, "busy"); return end
+    if invite or change then reply(request, "busy"); return end
     local mode = ns.db.partyMode
     local auto = sessionTrust[member.key] or ns.db.partyTrusted[member.key] or mode == "all"
         or (mode == "leader" and readable(UnitIsGroupLeader(member.unit)) == true)
@@ -455,6 +526,7 @@ local function clearShared(member, share)
     -- Do not forward a remote cancellation or dismiss a different sender's
     -- invitation. Its replacement warning no longer applies.
     ns.db.queue = nil
+    change = nil
     withdraw()
     if invite and invite.previous == queue then invite.previous, invite.replace = nil, false end
     ns.Print(member.name .. " cleared the party flight to " .. queue.destinationName .. ".")
@@ -502,8 +574,56 @@ local function onMessage(tag, message, channel, sender)
     end
 end
 
+-- Check the home party by GUID. An instance roster or a partially loaded
+-- roster is not proof that the organizer left. Pause departure in that case.
+local function hasOrganizer(key)
+    if not Party.IsGrouped() then return nil end
+    local count = 0
+    for i = 1, 4 do
+        local guid = readable(UnitGUID("party" .. i))
+        if guid == key then return true end
+        if type(guid) == "string" and guid ~= "" then count = count + 1 end
+    end
+    local expected = GetNumSubgroupMembers and readable(GetNumSubgroupMembers(LE_PARTY_CATEGORY_HOME or 1))
+    if count > 0 and (not expected or count >= expected) then return false end
+end
+
+function Party.CheckMembership(left)
+    local queue = ns.db.queue
+    if not queue or ns.attempt or not (queue.partyShare or queue.partySender) then return true end
+    if not IsInGroup then return false end
+    local home = readable(IsInGroup(LE_PARTY_CATEGORY_HOME or 1))
+    -- During login the home party can briefly appear empty. Never launch
+    -- a restored shared queue until we have checked the populated roster.
+    if not left and not home and (home == nil or restoring == queue) then return false end
+    local gone = left or not home
+    if gone and queue.partyShare then
+        queue.partyShare, report, change = nil, nil, nil
+        update()
+    end
+    if not queue.partySender then return true end
+    if not gone then
+        local present = hasOrganizer(queue.partySender)
+        if present ~= false then return present end
+    end
+
+    -- Disarm first. Only an explicit choice can turn this into a personal
+    -- flight. No invitation, reload or late click may bring it back.
+    ns.db.queue = nil
+    Party.QueueChanged()
+    local choice = { kind = "left", token = {}, previous = queue, expires = GetTime() + lifetime,
+        sourceName = queue.sourceName, destinationName = queue.destinationName }
+    change = choice
+    ns.Refresh()
+    C_Timer.After(lifetime, function()
+        if change == choice then change = nil; update() end
+    end)
+    return false
+end
+
 local function rosterChanged(left)
     local members = not left and roster() or {}
+    Party.CheckMembership(left)
     for key in pairs(sessionTrust) do
         if not members[key] then sessionTrust[key] = nil end
     end
@@ -512,7 +632,9 @@ local function rosterChanged(left)
         report = nil
     elseif report then
         for _, row in ipairs(report.rows) do
-            if not members[row.key] and awaiting(row) then setStatus(row, "left", "Left party") end
+            if not members[row.key] and (awaiting(row) or row.code == "queued" or row.code == "unverified") then
+                setStatus(row, "left", "Left party")
+            end
         end
     end
     syncOptions()
@@ -522,6 +644,7 @@ end
 function Party.Init()
     if frame then return end
     local db = ns.db
+    if db.queue and (db.queue.partySender or db.queue.partyShare) then restoring = db.queue end
     if not modes[db.partyMode] then db.partyMode = "ask" end
     if type(db.partyTrusted) ~= "table" then db.partyTrusted = {} end
     for key, name in pairs(db.partyTrusted) do
@@ -540,11 +663,25 @@ function Party.Init()
     frame:SetScript("OnEvent", function(_, event, ...)
         if event == "CHAT_MSG_ADDON" then
             onMessage(...)
-        elseif event == "GROUP_ROSTER_UPDATE" or event == "GROUP_LEFT" then
-            rosterChanged(event == "GROUP_LEFT")
-        elseif invite then
-            local source, reason = resolve(invite)
-            if not source then Party.CloseInvite(reason) end
+        elseif event == "GROUP_LEFT" then
+            local category = ...
+            if not category or category == (LE_PARTY_CATEGORY_HOME or 1) then rosterChanged(true) end
+        elseif event == "GROUP_ROSTER_UPDATE" then
+            rosterChanged(false)
+        else
+            if event == "PLAYER_ENTERING_WORLD" then
+                if restoring then
+                    C_Timer.After(0.5, function()
+                        restoring = nil
+                        Party.CheckMembership()
+                    end)
+                end
+                Party.CheckMembership()
+            end
+            if invite then
+                local source, reason = resolve(invite)
+                if not source then Party.CloseInvite(reason) end
+            end
         end
     end)
 end
