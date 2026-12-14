@@ -2,7 +2,7 @@
 ## Title: Preflight Forever
 ## Notes: Plan a flight anywhere, then depart when you visit the selected flight master.
 ## Author: bruteostrich
-## Version: 0.6.2
+## Version: 0.7.0
 ## X-License: MIT
 ## OptionalDeps: ForeverDungeonJournal
 ## SavedVariablesPerCharacter: PreflightDB
@@ -18,7 +18,9 @@ TaxiMap.lua
 Fares.lua
 Tracker.lua
 Layout.lua
+Party.lua
 UI.lua
+PartyUI.lua
 Options.lua
 Minimap.lua
 Main.lua

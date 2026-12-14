@@ -135,6 +135,12 @@ local function ZoneMap(mapID)
     end
 end
 
+-- Party requests can be ruled out by zone before building a taxi preview,
+-- including indoors when the client can report a zone but no coordinates.
+function A.GetPlayerZone()
+    return ZoneMap(C_Map and ID(Call(C_Map.GetBestMapForUnit, "player")))
+end
+
 -- Radians counterclockwise from north, or nil where the client withholds it.
 function A.Facing()
     return Number(Call(GetPlayerFacing))

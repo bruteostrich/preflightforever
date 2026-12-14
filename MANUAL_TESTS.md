@@ -42,3 +42,10 @@ Run these checks in the actual client. Automated tests model the physical/root c
 | Existing character and a fresh character, followed by `/reload` | Upgrades retain travel data and existing valid positions. Fresh characters use the new default layout with both launchers visible. Display preferences remain per character. |
 
 If automatic selection is blocked by the client, select the destination manually on Blizzard's map. Preflight Forever retains the queue when it cannot confirm its requested departure; clear it with `/pf clear` if you complete the trip manually.
+
+## Party flights with two or more clients
+
+1. Group two characters running 0.7.0 in Ironforge. Queue Southshore on the first. Click **Queue Party** and check that the second sees the correct full name, both endpoints, and a countdown even with the planner closed. Decline, invite again, and accept. Check the sender's response panel and the recipient's exact queue.
+2. Try **Trust for Party**. Clear the recipient's queue, then share again. Verify automatic acceptance, then disband and regroup to verify the prompt returns. Try **Always Trust**, reload, test again, then revoke it in `/pf options`. Check that a different queued route always prompts before replacement.
+3. Move a trusted recipient into Dun Morogh outside Ironforge. Share the same flight and verify **Out of zone** on the sender and no prompt or queue change for the recipient. Repeat in the departure zone with an unknown destination, a silent client, and someone already talking to a flight master.
+4. Check that the recipient's Auto-depart setting and Shift override work on arrival and that a different flight master cannot start the shared flight. Check the response panel and invitation at minimum planner size and enlarged text.

@@ -2,7 +2,7 @@ local addonName, ns = ...
 local M, A = ns.Model, ns.API
 local events = CreateFrame("Frame")
 ns.events = events
-ns.version = "0.6.2"
+ns.version = "0.7.0"
 local session = 0
 
 function ns.Print(message)
@@ -24,6 +24,10 @@ function ns.Refresh()
                     break
                 end
             end
+        end
+        if not ns.origin and ns.Party then
+            ns.origin = ns.Party.GetDeparture(preview)
+            if ns.origin then ns.departureInfo = { mode = "party-flight" } end
         end
         if not ns.origin then
             if ns.ZoneConnections then
@@ -69,19 +73,30 @@ end
 function ns.Cancel()
     if not ns.db or not ns.db.queue then return end
     ns.db.queue, ns.attempt = nil, nil
+    if ns.Party then ns.Party.QueueChanged() end
     ns.Print("Queued flight cleared.")
     ns.Refresh()
 end
 
 function ns.Queue(destination)
     if not ns.preview or not ns.origin then return end
-    local allowed, problem = M.CanPlan(ns.origin, destination)
+    return ns.QueueFrom(ns.origin, destination, ns.preview.mapID,
+        ns.departureInfo and ns.departureInfo.mode == "party-flight")
+end
+
+-- A party flight is bound to the sender's master, even if we are closer
+-- to a different one. Both paths use local, verified flight point data.
+function ns.QueueFrom(source, destination, mapID, partyFlight)
+    local allowed, problem = M.CanPlan(source, destination)
     if not allowed then ns.Print(problem); return end
-    local queue, reason = M.NewQueue(ns.origin, destination, ns.preview.mapID, time())
+    local queue, reason = M.NewQueue(source, destination, mapID, time())
     if not queue then ns.Print(reason); return end
+    if partyFlight then queue.partyFlight = true end
     ns.db.queue, ns.attempt = queue, nil
+    if ns.Party then ns.Party.QueueChanged() end
     ns.Print("Queued " .. queue.destinationName .. " from " .. queue.sourceName .. ".")
     ns.Refresh()
+    return queue
 end
 
 local function finishAttempt(attempt, tries)
@@ -172,8 +187,10 @@ local function onEvent(_, event, arg)
         if type(savedQueue) == "table" and ns.db.learned[savedQueue.destinationID] == true then
             ns.db.queue = M.NewQueue({ id = savedQueue.sourceID, name = savedQueue.sourceName },
                 { id = savedQueue.destinationID, name = savedQueue.destinationName }, savedQueue.mapID, savedQueue.createdAt)
+            if ns.db.queue and savedQueue.partyFlight == true then ns.db.queue.partyFlight = true end
         end
         if ns.Tracker then ns.Tracker.Init(ns.db) end
+        if ns.Party then ns.Party.Init() end
         ns.UI.Init()
         if ns.Options then ns.Options.Init() end
         if ns.Minimap then ns.Minimap.Init() end
@@ -183,6 +200,7 @@ local function onEvent(_, event, arg)
     elseif event == "TAXIMAP_OPENED" then
         session = session + 1
         ns.taxiOpen, ns.live = true, nil
+        if ns.Party then ns.Party.CloseInvite("busy") end
         local skip = IsShiftKeyDown()
         local token = session
         -- Wait until Blizzard has populated the current taxi interaction.

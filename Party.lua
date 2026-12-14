@@ -1,0 +1,379 @@
+local _, ns = ...
+local Party = {}
+ns.Party = Party
+
+-- Versioned, party-only messages. Q carries the three stable flight IDs,
+-- R acknowledges that request, and C withdraws an unanswered invitation.
+local prefix, lifetime = "PreflightF1", 30
+local frame, registered, invite, report
+local sessionTrust, seen = {}, {}
+local sequence, nextShare = 0, 0
+local modes = { ask = true, leader = true, all = true, off = true }
+local replies = {
+    pending = "Deciding", queued = "Accepted", already = "Already queued",
+    declined = "Declined", unknown = "Unknown destination", zone = "Out of zone",
+    busy = "Busy", unavailable = "Unavailable", disabled = "Requests off",
+}
+
+local function update()
+    if ns.UI.UpdateParty then ns.UI.UpdateParty() end
+end
+
+local function syncOptions()
+    if ns.Options then ns.Options.Sync() end
+end
+
+local function readable(value)
+    if issecretvalue and issecretvalue(value) then return nil end
+    return value
+end
+
+function Party.IsGrouped()
+    local home = LE_PARTY_CATEGORY_HOME or 1
+    return IsInGroup and IsInRaid and IsInGroup(home) and not IsInRaid(home)
+        and not IsInGroup(LE_PARTY_CATEGORY_INSTANCE or 2)
+end
+
+-- In Forever the second result is the surname. A shared first name never
+-- establishes identity. Use only the roster's GUID for saved trust.
+local function roster()
+    local members = {}
+    if not Party.IsGrouped() then return members end
+    for i = 1, 4 do
+        local unit = "party" .. i
+        local key = readable(UnitGUID(unit))
+        if type(key) == "string" and key ~= "" then
+            local first, last = (UnitNameUnmodified or UnitName)(unit)
+            first, last = readable(first), readable(last)
+            if type(first) == "string" and first ~= "" then
+                local name = first
+                if type(last) == "string" and last ~= "" then name = name .. " " .. last end
+                members[key] = { key = key, name = name, unit = unit }
+            end
+        end
+    end
+    return members
+end
+
+local function partySender(sender)
+    local match
+    -- Some chat clients append a realm. Keep the full character name even
+    -- when normalizing the realm, since first names alone are ambiguous.
+    local normalized = Ambiguate and readable(Ambiguate(sender, "none"))
+    for _, member in pairs(roster()) do
+        if sender == member.name or sender == member.name:gsub(" ", "-")
+            or (normalized == member.name and member.name:find(" ", 1, true)) then
+            if match then return nil end
+            match = member
+        end
+    end
+    return match
+end
+
+function Party.GetTrusted()
+    local list = {}
+    for key, name in pairs(ns.db.partyTrusted) do
+        list[#list + 1] = { key = key, name = name, permanent = true }
+    end
+    for key, name in pairs(sessionTrust) do
+        list[#list + 1] = { key = key, name = name, permanent = false }
+    end
+    table.sort(list, function(a, b) return a.name < b.name end)
+    return list
+end
+
+function Party.Revoke(key)
+    sessionTrust[key], ns.db.partyTrusted[key] = nil, nil
+    syncOptions()
+end
+
+local function send(message)
+    if not registered or not Party.IsGrouped() then return false end
+    local ok, result, detail = pcall(C_ChatInfo.SendAddonMessage, prefix, message, "PARTY")
+    if not ok then return false end
+    if detail ~= nil then result = detail end
+    return result == 0 or result == true
+end
+
+local function reply(request, code)
+    if not send("R:" .. request.id .. ":" .. code) and code == "queued" then
+        ns.Print("Flight queued, but your party could not be notified.")
+    end
+end
+
+function Party.GetInvite()
+    return invite
+end
+
+function Party.GetReport()
+    if report and not report.dismissed then return report end
+end
+
+function Party.DismissReport()
+    if report then report.dismissed = true end
+    update()
+end
+
+function Party.CloseInvite(code)
+    if not invite then return end
+    local request = invite
+    invite = nil
+    if code then reply(request, code) end
+    update()
+end
+
+function Party.SetMode(mode)
+    if not modes[mode] then return end
+    ns.db.partyMode = mode
+    if mode == "off" then Party.CloseInvite("disabled") end
+    syncOptions()
+end
+
+local function withdraw()
+    if not report then return end
+    if GetTime() < report.expires then send("C:" .. report.id) end
+    report = nil
+end
+
+function Party.QueueChanged()
+    withdraw()
+    Party.CloseInvite("busy")
+    update()
+end
+
+local function setStatus(row, code, label)
+    row.code, row.status = code, label or replies[code]
+end
+
+local function awaiting(row)
+    return row.code == "waiting" or row.code == "pending"
+end
+
+function Party.Share()
+    local queue = ns.db.queue
+    if not queue or not Party.IsGrouped() or ns.attempt then return end
+    if GetTime() < nextShare then
+        ns.Print("Wait a moment before sharing another flight.")
+        return
+    end
+    local rows = {}
+    for key, member in pairs(roster()) do
+        rows[#rows + 1] = { key = key, name = member.name, code = "waiting", status = "Waiting" }
+    end
+    if #rows == 0 then ns.Print("Your party roster is unavailable."); return end
+    table.sort(rows, function(a, b) return a.name < b.name end)
+    sequence = sequence + 1
+    local id = string.format("%d.%d.%d", GetServerTime(), math.random(100000, 999999), sequence)
+    local outgoing = { id = id, rows = rows, expires = GetTime() + lifetime,
+        sourceName = queue.sourceName, destinationName = queue.destinationName }
+    withdraw()
+    report = outgoing
+    nextShare = GetTime() + 2
+    if not send(table.concat({ "Q", id, queue.mapID, queue.sourceID, queue.destinationID }, ":")) then
+        report = nil
+        ns.Print("Could not send the party flight request. Check your party and try again.")
+        update()
+        return
+    end
+    update()
+    C_Timer.After(lifetime, function()
+        if report ~= outgoing then return end
+        for _, row in ipairs(outgoing.rows) do
+            if awaiting(row) then setStatus(row, "timeout", "No response") end
+        end
+        update()
+    end)
+end
+
+local function acknowledge(member, id, code)
+    if not report or report.id ~= id or GetTime() >= report.expires or not replies[code] then return end
+    for _, row in ipairs(report.rows) do
+        if row.key == member.key and awaiting(row) then
+            setStatus(row, code)
+            update()
+            return
+        end
+    end
+end
+
+local function inDepartureZone(preview, source)
+    local zone = (ns.ZoneConnections and ns.ZoneConnections.GetNodeZone(source.id)) or source.zoneMapID
+    return zone and preview.player and preview.player.zoneMapID == zone
+end
+
+-- Keep the pin, route lines, and travel times on the accepted departure
+-- while in its zone, even when a second master is physically closer.
+function Party.GetDeparture(preview)
+    local queue = ns.db.queue
+    if not queue or not queue.partyFlight or queue.mapID ~= preview.mapID then return end
+    for _, node in ipairs(preview.nodes) do
+        if node.id == queue.sourceID and inDepartureZone(preview, node) then return node end
+    end
+end
+
+-- Use the recipient's current map and local discovery evidence. A nearby
+-- connected zone or a different, closer master cannot substitute for this one.
+local function resolve(request)
+    if ns.db.partyMode == "off" then return nil, "disabled" end
+    local zone = ns.ZoneConnections.GetNodeZone(request.sourceID)
+    local current = ns.API.GetPlayerZone()
+    if zone and current and zone ~= current then return nil, "zone" end
+    local preview = ns.API.GetPreview(ns.db)
+    if not preview or not preview.player or not preview.player.zoneMapID then return nil, "unavailable" end
+    if preview.mapID ~= request.mapID then return nil, "zone" end
+    local source, destination
+    for _, node in ipairs(preview.nodes) do
+        if node.id == request.sourceID then source = node end
+        if node.id == request.destinationID then destination = node end
+    end
+    if not source or source.transition or source.special or not (zone or source.zoneMapID) then return nil, "unavailable" end
+    if not inDepartureZone(preview, source) then return nil, "zone" end
+    if not destination or destination.special or not ns.Model.CanPlan(source, destination) then
+        return nil, "unknown"
+    end
+    local queue = ns.db.queue
+    if queue and queue.mapID == request.mapID and queue.sourceID == source.id
+        and queue.destinationID == destination.id then return nil, "already" end
+    local context = ns.API.Context()
+    if ns.taxiOpen or ns.attempt or context.inCombat ~= false or context.onTaxi ~= false
+        or context.dead ~= false then return nil, "busy" end
+    return source, destination, preview
+end
+
+local function estimate(request, preview)
+    local route = ns.Model.GetRoute(ns.db, request.mapID, request.sourceID, request.destinationID)
+    local seconds = route and route.duration
+    if not seconds and ns.Timings then
+        seconds = ns.Timings.Lookup(preview.faction, request.mapID, request.sourceID, request.destinationID, route)
+    end
+    if seconds then
+        local speed = ns.API.GetFlightSpeedFactor and ns.API.GetFlightSpeedFactor() or 1
+        return math.ceil(seconds / speed)
+    end
+end
+
+local function accept(request, source, destination, action)
+    if not ns.QueueFrom(source, destination, request.mapID, true) then
+        reply(request, "unavailable")
+        return
+    end
+    if action == "always" then
+        ns.db.partyTrusted[request.key] = request.sender
+        sessionTrust[request.key] = nil
+    elseif action == "party" and not ns.db.partyTrusted[request.key] then
+        sessionTrust[request.key] = request.sender
+    end
+    reply(request, "queued")
+    syncOptions()
+end
+
+function Party.Respond(token, action)
+    if not invite or invite.token ~= token then return end
+    local request = invite
+    if GetTime() >= request.expires or not roster()[request.key] then Party.CloseInvite(); return end
+    if action == "decline" then Party.CloseInvite("declined"); return end
+    if action ~= "accept" and action ~= "party" and action ~= "always" then return end
+    local source, destination = resolve(request)
+    if not source then Party.CloseInvite(destination); return end
+    if request.previous ~= ns.db.queue then Party.CloseInvite("busy"); return end
+    invite = nil
+    accept(request, source, destination, action)
+end
+
+local function receive(member, id, mapID, sourceID, destinationID)
+    local sent = tonumber(id:match("^(%d+)%."))
+    local age = GetServerTime() - sent
+    if age < -2 or age >= lifetime or sourceID == destinationID then return end
+    local token = member.key .. ":" .. id
+    if seen[token] then return end
+    seen[token] = true
+    C_Timer.After(lifetime + 3, function() seen[token] = nil end)
+    local request = { key = member.key, sender = member.name, id = id, token = token,
+        mapID = mapID, sourceID = sourceID, destinationID = destinationID,
+        expires = GetTime() + lifetime - math.max(age, 0) }
+    local source, destination, preview = resolve(request)
+    if not source then reply(request, destination); return end
+    if invite then reply(request, "busy"); return end
+    local mode = ns.db.partyMode
+    local auto = sessionTrust[member.key] or ns.db.partyTrusted[member.key] or mode == "all"
+        or (mode == "leader" and readable(UnitIsGroupLeader(member.unit)) == true)
+    if auto and not ns.db.queue then
+        accept(request, source, destination)
+        return
+    end
+    request.sourceName, request.destinationName = source.name, destination.name
+    request.replace, request.previous = ns.db.queue ~= nil, ns.db.queue
+    request.seconds = estimate(request, preview)
+    invite = request
+    reply(request, "pending")
+    update()
+    C_Timer.After(math.max(0, request.expires - GetTime()), function()
+        if invite == request then Party.CloseInvite() end
+    end)
+end
+
+local function onMessage(tag, message, channel, sender)
+    if readable(tag) ~= prefix or readable(channel) ~= "PARTY" or type(readable(message)) ~= "string"
+        or #message > 96 or type(readable(sender)) ~= "string" then return end
+    local member = partySender(sender)
+    if not member then return end
+    local kind, id, data = message:match("^([QRC]):(%d+%.%d+%.%d+)(.*)$")
+    if not id then return end
+    if kind == "R" then
+        acknowledge(member, id, data:match("^:([a-z]+)$"))
+    elseif kind == "C" and data == "" then
+        if invite and invite.key == member.key and invite.id == id then Party.CloseInvite() end
+    elseif kind == "Q" then
+        local map, source, dest = data:match("^:([1-9]%d*):([1-9]%d*):([1-9]%d*)$")
+        if map and #map <= 8 and #source <= 8 and #dest <= 8 then
+            receive(member, id, tonumber(map), tonumber(source), tonumber(dest))
+        end
+    end
+end
+
+local function rosterChanged(left)
+    local members = not left and roster() or {}
+    for key in pairs(sessionTrust) do
+        if not members[key] then sessionTrust[key] = nil end
+    end
+    if invite and not members[invite.key] then invite = nil end
+    if left or not Party.IsGrouped() then
+        report = nil
+    elseif report then
+        for _, row in ipairs(report.rows) do
+            if not members[row.key] and awaiting(row) then setStatus(row, "left", "Left party") end
+        end
+    end
+    syncOptions()
+    update()
+end
+
+function Party.Init()
+    if frame then return end
+    local db = ns.db
+    if not modes[db.partyMode] then db.partyMode = "ask" end
+    if type(db.partyTrusted) ~= "table" then db.partyTrusted = {} end
+    for key, name in pairs(db.partyTrusted) do
+        if type(key) ~= "string" or type(name) ~= "string" or name == "" then db.partyTrusted[key] = nil end
+    end
+    frame = CreateFrame("Frame")
+    if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
+        local ok, result = pcall(C_ChatInfo.RegisterAddonMessagePrefix, prefix)
+        registered = ok and (result == true or result == 0 or result == 1)
+    end
+    if registered then frame:RegisterEvent("CHAT_MSG_ADDON") end
+    frame:RegisterEvent("GROUP_ROSTER_UPDATE")
+    frame:RegisterEvent("GROUP_LEFT")
+    frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+    frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+    frame:SetScript("OnEvent", function(_, event, ...)
+        if event == "CHAT_MSG_ADDON" then
+            onMessage(...)
+        elseif event == "GROUP_ROSTER_UPDATE" or event == "GROUP_LEFT" then
+            rosterChanged(event == "GROUP_LEFT")
+        elseif invite then
+            local source, reason = resolve(invite)
+            if not source then Party.CloseInvite(reason) end
+        end
+    end)
+end

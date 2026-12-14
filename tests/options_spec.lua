@@ -22,6 +22,9 @@ local function harness(db)
     function methods:SetWidth(w) self.width = w end
     function methods:SetHeight(ht) self.height = ht end
     function methods:GetWidth() return self.width or (self.kind == "ScrollFrame" and 540 or 0) end
+    function methods:GetStringHeight()
+        return 14 * math.ceil(#self.text * 7 / self.width)
+    end
     function methods:SetText(value) self.text = value end
     function methods:SetJustifyH(value) self.justifyH = value end
     function methods:SetJustifyV(value) self.justifyV = value end
@@ -299,6 +302,105 @@ test("scrollable options content adjusts its width and preserves inherited scrol
     equal(content.width, 416)
     equal(h.scale.width, 328)
     equal(h.text.width, 328)
+end)
+
+local function partyHarness(players, mode)
+    local h = harness({ partyMode = mode })
+    h.ns.Party = {
+        GetTrusted = function() return players end,
+        SetMode = function(selected)
+            h.ns.db.partyMode = selected
+            h.O.Sync()
+        end,
+        Revoke = function(key)
+            for i, player in ipairs(players) do
+                if player.key == key then table.remove(players, i); break end
+            end
+            h.O.Sync()
+        end,
+    }
+    h:init()
+    h.choices, h.revokes = {}, {}
+    for _, widget in ipairs(h.widgets) do
+        if widget.template == "UIRadioButtonTemplate" then
+            h.choices[#h.choices + 1] = widget
+        elseif widget.text == "Revoke" then
+            h.revokes[#h.revokes + 1] = widget
+        elseif widget.text == "No trusted players yet." then
+            h.empty = widget
+        end
+    end
+    return h
+end
+
+test("party mode defaults to ask and stays mutually exclusive across clicks and refreshes", function()
+    local h = partyHarness({})
+    equal(#h.choices, 4)
+    equal(h.choices[1].checked, true)
+    equal(h.empty.shown, true)
+    for i, mode in ipairs({ "ask", "leader", "all", "off" }) do
+        local choice = h.choices[i]
+        choice.checked = not choice.checked
+        choice.scripts.OnClick(choice)
+        equal(h.ns.db.partyMode, mode)
+        for j, other in ipairs(h.choices) do equal(other.checked, i == j) end
+    end
+    h.ns.db.partyMode = "leader"
+    h.panel:Show()
+    equal(h.choices[2].checked, true)
+    equal(h.choices[4].checked, false)
+    equal(h.applied, 0)
+end)
+
+test("trusted players show their scope and revoke the current identity after row reuse", function()
+    local players = {
+        { key = "one", name = "Ari-RealmOne", permanent = false },
+        { key = "two", name = "Ari-RealmTwo", permanent = true },
+    }
+    local h = partyHarness(players, "off")
+    equal(h.empty.shown, false)
+    equal(#h.revokes, 2)
+    local first, second = h.revokes[1], h.revokes[2]
+    equal(first.parent.scope.text, "This party only")
+    equal(second.parent.scope.text, "Always trusted")
+    local content = h.names.PreflightOptionsContent
+    local before = content.height
+    first.scripts.OnClick(first)
+    equal(#players, 1)
+    equal(players[1].key, "two")
+    equal(first.parent.playerName.text, "Ari-RealmTwo")
+    equal(first.parent.scope.text, "Always trusted")
+    equal(second.parent.shown, false)
+    assert(content.height < before)
+    first.scripts.OnClick(first)
+    equal(#players, 0)
+    equal(first.parent.shown, false)
+    equal(h.empty.shown, true)
+    equal(h.ns.db.partyMode, "off")
+end)
+
+test("the party section grows for wrapped text and new trusted players on narrow panels", function()
+    local players = {}
+    local h = partyHarness(players)
+    local scroll, content = h.names.PreflightOptionsScroll, h.names.PreflightOptionsContent
+    local originalHeight = content.height
+    scroll.width = 284
+    scroll.scripts.OnSizeChanged(scroll, 284, 220)
+    assert(content.height > originalHeight)
+    local narrowHeight = content.height
+    players[1] = { key = "new", name = "Longplayername-SomeVeryLongRealmName", permanent = true }
+    h.O.Sync()
+    equal(h.empty.shown, false)
+    assert(content.height > narrowHeight)
+    equal(h.choices[1].hitRect[2], -256)
+    for _, widget in ipairs(h.widgets) do
+        if widget.text == players[1].name then
+            assert(widget.width + 84 < content.width)
+            assert(widget.parent.height >= widget:GetStringHeight() + 20)
+            return
+        end
+    end
+    error("New trusted player was not shown")
 end)
 
 print(string.format("%d addon options tests passed", passed))

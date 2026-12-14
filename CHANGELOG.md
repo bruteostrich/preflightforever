@@ -1,5 +1,25 @@
 # Preflight Forever changelog
 
+## 0.7.0
+
+### Queue a flight with your party
+
+Choose a destination, then click **Queue Party** beside your queued flight. Everyone who accepts gets the same departure flight master and destination. Sharing is optional, so selecting a destination on its own still queues it just for you.
+
+**Each participating player needs Preflight Forever 0.7.0 or later.** This works in regular parties. After updating, type `/reload`.
+
+- **See who’s ready.** The response panel shows each member’s answer. **Accepted** means the flight is queued. **No response** after 30 seconds can also mean the member doesn’t have a compatible version.
+- **Meet at the same flight master.** Members outside the departure zone get no prompt or automatic queue, even if they trust you. You’ll see **Out of zone** beside their name. Members who haven’t discovered the destination show as **Unknown destination**.
+- **Fly on your own schedule.** The green pin and route preview mark the shared departure while you’re in its zone. Each player still visits that master, pays their own fare, and keeps their own Auto-depart setting. Hold Shift when opening the flight map to skip automatic departure.
+
+### Choose whose flights to accept
+
+Preflight asks by default. You have 30 seconds to **Accept** one flight, **Decline**, or accept and trust the sender. A different queued flight always requires confirmation before it’s replaced.
+
+- **Trust for Party** accepts future requests from that player until either of you leaves the party or you reload or log out.
+- **Always Trust** remembers that player across sessions, whenever you’re grouped together.
+- Open **Party flight requests** in `/pf options` to revoke trust, auto-accept from the party leader or everyone in your party, or turn requests off. These settings are saved per character.
+
 ## 0.6.2
 
 - Fixed a red pin covering Southshore on the flight map, including when planning a flight from Ironforge. The WoW Forever client contains three unused flight points labeled `zzOLD` that appear to be development leftovers. None has any flight connections, and one sits at Southshore’s exact coordinates. Preflight now hides all three, including on previously saved maps.

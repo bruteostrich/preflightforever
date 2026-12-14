@@ -4,7 +4,7 @@ ns.UI = UI
 local window, launcher, canvas, list, scroll, search, originText, queueText, statusText
 local autoCheck, depart, cancel, mapTitle, emptyText, playerPin, playerArrow, emptyListText, mapBackground
 local details
-local title, destinations, searchHint, autoLabel, settingsButton, resizeGrip
+local title, destinations, searchHint, autoLabel, settingsButton, partyButton, resizeGrip
 local layout, layoutBusy, resizing, dragging
 local fontEntries = {}
 local pins, rows, tiles, routeLines, routePins = {}, {}, {}, {}, {}
@@ -94,7 +94,11 @@ local function originNote(node)
 end
 
 local function nodeStatus(node)
-    if ns.origin and node.id == ns.origin.id then return "Closest flight master" .. originNote(node), green end
+    if ns.origin and node.id == ns.origin.id then
+        local info = ns.preview and ns.preview.departureInfo
+        local label = info and info.mode == "party-flight" and "Party departure" or "Closest flight master"
+        return label .. originNote(node), green
+    end
     if node.unverified then return "Unverified flight point", red end
     if node.learned ~= true or node.locked then return "Unknown flight point", red end
     local map = ns.preview and ns.db.maps[ns.preview.mapID]
@@ -445,6 +449,9 @@ local function applyLayout()
     details.time:SetJustifyH(layout.detailsStacked and "LEFT" or "RIGHT")
     place(details.route, details, inset, layout.detailsRouteY, layout.width - 2 * p - 2 * inset, layout.detailsRouteHeight)
     place(statusText, details, inset, layout.detailsNoteY, layout.width - 2 * p - 2 * inset, layout.detailsNoteHeight)
+    local partyWidth, partyHeight = 120 * f, 26 * f
+    place(partyButton, window, layout.width - p - partyWidth,
+        layout.queueY - (partyHeight - layout.queueHeight) / 2, partyWidth, partyHeight)
     place(queueText, window, p, layout.queueY, layout.width - 2 * p, layout.queueHeight)
     -- Keep all four controls reachable at the minimum width. Shift guidance
     -- is in the checkbox tooltip rather than a long, shrinking label.
@@ -459,6 +466,18 @@ local function applyLayout()
     place(settingsButton, window, right - departWidth - 2 * layout.gap - cancelWidth - settingsWidth,
         controlY, settingsWidth, controlH)
     layoutBusy = false
+end
+
+-- Roster and reply events can arrive with the planner closed. Only refresh
+-- party controls here, without re-querying taxi nodes or disturbing a hover.
+function UI.UpdateParty()
+    if not partyButton or not layout then return end
+    local show = ns.Party and ns.db.queue ~= nil and ns.Party.IsGrouped() or false
+    partyButton:SetShown(show)
+    partyButton:SetEnabled(show and not ns.attempt)
+    local reserved = show and (partyButton:GetWidth() + layout.gap) or 0
+    queueText:SetWidth(layout.width - 2 * layout.padding - reserved)
+    if ns.PartyUI and ns.Party then ns.PartyUI.Update(layout) end
 end
 
 function UI.ApplySettings()
@@ -658,6 +677,7 @@ function UI.Render(preview, origin, distance, reason)
         queueText:SetText("Choose a destination on the map to queue your next flight.")
     end
     cancel:SetEnabled(queue ~= nil)
+    UI.UpdateParty()
     local ready = ns.taxiOpen and queue and ns.live and ns.Model.ResolveQueue(queue, ns.live, ns.API.Context())
     depart:SetEnabled(ready ~= nil and ready ~= false and not ns.attempt)
     playerPin:Hide()
@@ -685,7 +705,8 @@ function UI.Render(preview, origin, distance, reason)
     local mode = departureInfo and departureInfo.mode
     local distanceLabel = (mode == "zone-distance" and " yd (map distance)")
         or (mode == "continent-distance" and " yd (map distance, outside connected zones)") or " yd"
-    originText:SetText(origin and ((departureInfo and departureInfo.mode == "at-flight-master" and "At: " or "Closest: ")
+    local label = mode == "at-flight-master" and "At: " or mode == "party-flight" and "Party departure: " or "Closest: "
+    originText:SetText(origin and (label
         .. origin.name .. originNote(origin)
         .. (distance and distance > 0 and ("  ~" .. math.floor(distance + 0.5) .. distanceLabel) or ""))
         or (departureInfo and departureInfo.reason) or "No flight master is available on this map")
@@ -969,6 +990,18 @@ function UI.Init()
     depart = button(window, "Depart now", 130, ns.Depart)
     depart:SetPoint("BOTTOMRIGHT", -20, 10)
     settingsButton = button(window, "Settings", 92, function() if ns.Options then ns.Options.Open() end end)
+    partyButton = button(window, "Queue Party", 120, function() ns.Party.Share() end)
+    partyButton:Hide()
+    partyButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Queue Party")
+        GameTooltip:AddLine("Invite party members using Preflight to queue this exact flight.", 1, 1, 1, true)
+        if ns.db.queue then
+            GameTooltip:AddLine(ns.db.queue.sourceName .. " > " .. ns.db.queue.destinationName, 1, 0.82, 0, true)
+        end
+        GameTooltip:Show()
+    end)
+    partyButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
     resizeGrip = CreateFrame("Button", "PreflightResizeGrip", window)
     resizeGrip:SetSize(18, 18)
     resizeGrip:SetPoint("BOTTOMRIGHT", -1, 1)

@@ -43,6 +43,18 @@ Bundled flight-route data matches client build **1.60.1.71091**. After upgrading
 | `/pf status` | Print the queued route |
 | `/pf debug` | Print map, discovery, and native route-comparison diagnostics |
 
+## Sharing a flight with your party
+
+Choose a destination, then click **Queue Party** beside the queued route. Preflight sends the invitation through WoW's addon channel. Each participating player needs Preflight Forever 0.7.0 or later in a regular party. The response panel shows each member's reply. **Accepted** means the flight was queued. **No response** after 30 seconds can mean the player missed the invitation, has an older version, or lacks the addon.
+
+Everyone uses the sender's exact departure and destination. For example, an Ironforge → Southshore invitation skips a party member in Dun Morogh outside Ironforge, even if they trust the sender. The sender sees **Out of zone**. Each recipient must know the destination. Once accepted, the green pin and route preview use the **Party departure** while you're in its zone. When you visit that master, Preflight checks the live route and fare and respects your Auto-depart setting and Shift override.
+
+- **Accept** queues this one flight. **Decline** dismisses the invitation.
+- **Trust for Party** also accepts future requests from that player until either of you leaves the party or you reload or log out.
+- **Always Trust** also remembers that player across sessions. Trust applies while grouped. Use **Trusted players** in `/pf options` to revoke either type of trust.
+
+By default Preflight asks before queueing flights from other players. In `/pf options` you can also auto-accept from the party leader or anyone in your party, or turn requests off for everyone. You always get a choice before replacing a different queue. Clearing or changing the sender's queue withdraws unanswered invitations. Each accepted flight belongs to the recipient and can be cleared with `/pf clear`.
+
 ## Display size and ElvUI
 
 The default planner is **900×740 physical screen pixels at 100% addon scale**. Preflight's own scale is independent of WoW's or ElvUI's UI scale: changing those settings does not make the planner unexpectedly tiny, and changing Preflight's scale does not alter their settings or any CVars.

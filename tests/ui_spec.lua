@@ -203,6 +203,7 @@ local function harness(options)
     ns.Depart = function() h.departCount = h.departCount + 1 end
     ns.Toggle = function() ns.UI.Toggle() end
     assert(loadfile("UI.lua"))("PreflightForever", ns)
+    assert(loadfile("PartyUI.lua"))("PreflightForever", ns)
     ns.UI.Init()
     h.window, h.launcher, h.details = h.names.PreflightPlanner, h.names.PreflightButton, h.names.PreflightDetails
     function h:find(predicate)
@@ -444,6 +445,134 @@ test("map pins and destination rows queue their own stable destination", functio
     equal(h.ns.db.queue.destinationID, 30)
     equal(target.width, 23)
     equal(h:button("Depart now"):IsEnabled(), false)
+end)
+
+local function partyHarness()
+    local h = harness()
+    h.grouped, h.shares, h.now = true, 0, 100
+    GetTime = function() return h.now end
+    h.ns.Party = {
+        IsGrouped = function() return h.grouped end,
+        Share = function() h.shares = h.shares + 1 end,
+        GetInvite = function() return h.invite end,
+        GetReport = function() return h.report end,
+        Respond = function(token, action)
+            h.token, h.action, h.invite = token, action, nil
+            h.ns.UI.UpdateParty()
+        end,
+        DismissReport = function() h.report = nil; h.ns.UI.UpdateParty() end,
+    }
+    return h
+end
+
+test("Queue Party shares only on explicit click and makes room in the queue row", function()
+    local h = partyHarness()
+    h:preview()
+    local share = h:button("Queue Party")
+    equal(share:IsShown(), false)
+    h:click(h:rows()[1])
+    equal(h.shares, 0)
+    equal(share:IsShown(), true)
+    equal(share:IsEnabled(), true)
+    h:click(share)
+    equal(h.shares, 1)
+    h.ns.db.windowSize = { width = 400, height = 320 }
+    h.ns.db.textScale, h.ns.db.uiScale = 1.5, 2
+    h.ns.UI.ApplySettings()
+    local info = h.ns.UI.GetLayoutDiagnostics()
+    local label = h:one(function(item) return item.kind == "FontString" and item:GetText():match("^QUEUED ") end)
+    assert(label.points[1][4] + label:GetWidth() < share.points[1][4])
+    assert(share.points[1][4] + share:GetWidth() <= info.width - info.padding)
+    assert(-share.points[1][5] > info.detailsY + info.detailsHeight)
+    assert(-share.points[1][5] + share:GetHeight() < info.controlsY)
+    h.grouped = false
+    h.ns.UI.UpdateParty()
+    equal(share:IsShown(), false)
+    near(label:GetWidth(), info.width - 2 * info.padding)
+    h.grouped = true
+    h.ns.attempt = {}
+    h.ns.UI.UpdateParty()
+    equal(share:IsEnabled(), false)
+    h.ns.Cancel()
+    equal(share:IsShown(), false)
+end)
+
+test("the accepted party flight labels its departure in the header and on hover", function()
+    local h = partyHarness()
+    h:preview()
+    h.ns.preview.departureInfo, h.ns.distance = { mode = "party-flight" }, nil
+    h:render()
+    assert(h:hasText("Party departure: Origin"))
+    local pin = h:one(function(item) return item.kind == "Button" and item.node == h.ns.origin and item.icon end)
+    pin.scripts.OnEnter(pin)
+    equal(h.details.time:GetText(), "Party departure")
+end)
+
+test("party invites show the exact flight, time, replacement warning and four distinct actions", function()
+    local h = partyHarness()
+    for text, action in pairs({ Accept = "accept", Decline = "decline", ["Trust for Party"] = "party", ["Always Trust"] = "always" }) do
+        h.invite = { token = text, sender = "Traveler", sourceName = "Ironforge", destinationName = "Southshore",
+            expires = h.now + 30, seconds = 264.5, replace = true }
+        h.ns.UI.UpdateParty()
+        local dialog = h.names.PreflightPartyInvite
+        equal(h.window:IsShown(), false)
+        equal(dialog:IsShown(), true)
+        equal(dialog.parent, UIParent)
+        equal(dialog.timer:GetText(), "30s")
+        h.now = h.now + 5
+        dialog.scripts.OnUpdate(dialog, 5)
+        equal(dialog.timer:GetText(), "25s")
+        assert(dialog.sender:GetText():find("Traveler"))
+        equal(dialog.source:GetText(), "From: Ironforge")
+        equal(dialog.destination:GetText(), "To: Southshore")
+        assert(dialog.notice:GetText():find("4:25") and dialog.notice:GetText():find("replaces"))
+        local button = h:button(text)
+        button.scripts.OnMouseDown(button)
+        h:click(button)
+        equal(h.token, text)
+        equal(h.action, action)
+        equal(dialog:IsShown(), false)
+    end
+end)
+
+test("replacing an invitation during a click cannot grant trust to a different player", function()
+    local h = partyHarness()
+    h.invite = { token = "first", sender = "Player", sourceName = "Ironforge", destinationName = "Southshore", expires = 130 }
+    h.ns.UI.UpdateParty()
+    local button = h:button("Always Trust")
+    button.scripts.OnMouseDown(button)
+    h.invite.token, h.invite.sender = "second", "Other"
+    h.ns.UI.UpdateParty()
+    h:click(button)
+    equal(h.token, nil)
+    equal(h.names.PreflightPartyInvite:IsShown(), true)
+end)
+
+test("party responses stay readable after closing the planner and yield to an incoming request", function()
+    local h = partyHarness()
+    h.ns.UI.Show()
+    h.report = { sourceName = "Ironforge", destinationName = "Southshore", expires = 130,
+        rows = { { name = "Traveler", status = "Awaiting reply", code = "waiting" },
+            { name = "Buddy", status = "Out of zone", code = "zone" } } }
+    h.ns.UI.UpdateParty()
+    h.ns.UI.Hide()
+    local report = h.names.PreflightPartyReport
+    equal(report:IsShown(), true)
+    equal(report.parent, UIParent)
+    equal(report.rows[1].status:GetText(), "Awaiting reply")
+    equal(report.rows[2].name:GetText(), "Buddy")
+    equal(report.rows[3].name:IsShown(), false)
+    h.report.rows[1].status, h.report.rows[1].code = "Queued", "queued"
+    h.ns.UI.UpdateParty()
+    equal(report.rows[1].status:GetText(), "Queued")
+    h.invite = { token = "new", sender = "Buddy", sourceName = "Ironforge", destinationName = "Goldshire", expires = 130 }
+    h.ns.UI.UpdateParty()
+    equal(report:IsShown(), false)
+    h.invite = nil
+    h.ns.UI.UpdateParty()
+    equal(report:IsShown(), true)
+    h:click(h:one(function(item) return item.parent == report and item.template == "UIPanelCloseButton" end))
+    equal(report:IsShown(), false)
 end)
 
 test("map tiles preserve aspect ratio and crop partial final tiles", function()

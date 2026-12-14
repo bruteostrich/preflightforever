@@ -134,6 +134,8 @@ test("submaps resolve to their parent zone", function()
     local preview = assert(A.GetPreview({}))
     equal(preview.player.mapID, 999)
     equal(preview.player.zoneMapID, 1421)
+    C_Map.GetPlayerMapPosition = function() return nil end
+    equal(A.GetPlayerZone(), 1421)
 end)
 
 test("flight point zone IDs use native position lookup with stable ID fallback", function()

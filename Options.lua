@@ -20,6 +20,90 @@ function Options.Sync()
     if syncControls then syncControls() end
 end
 
+local function partySettings(content, text)
+    text(546, "Party flight requests", "GameFontNormalLarge")
+    local instructions = text(572, "You use the sender's flight master. Requests only appear in that master's zone. You always confirm before replacing a different flight.")
+    local choices, rows = {}, {}
+    local function choice(mode, caption)
+        local control = CreateFrame("CheckButton", nil, content, "UIRadioButtonTemplate")
+        control:SetSize(18, 18)
+        local label = control:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        label:SetPoint("LEFT", control, "RIGHT", 6, 0)
+        label:SetText(caption)
+        control:SetScript("OnClick", function(self)
+            -- A selected radio button cannot be unchecked on its own.
+            self:SetChecked(true)
+            ns.Party.SetMode(mode)
+        end)
+        choices[#choices + 1] = { control = control, mode = mode }
+    end
+    choice("ask", "Ask unless I trust the sender")
+    choice("leader", "Auto-accept from the party leader")
+    choice("all", "Auto-accept from anyone in my party")
+    choice("off", "Off, including trusted players")
+
+    local heading = text(0, "Trusted players", "GameFontNormalLarge")
+    local trustHelp = text(0, "Party trust ends when either of you leaves the party or you reload or log out. Always Trust lasts until you revoke it and only applies while grouped.")
+    local empty = text(0, "No trusted players yet.", "GameFontHighlightSmall")
+
+    local function newRow()
+        local row = CreateFrame("Frame", nil, content)
+        local name = row:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+        name:SetJustifyH("LEFT")
+        name:SetPoint("TOPLEFT", 0, -3)
+        local scope = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        scope:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -3)
+        local revoke = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+        revoke:SetSize(84, 26)
+        revoke:SetPoint("RIGHT", -6, 0)
+        revoke:SetText("Revoke")
+        revoke:SetScript("OnClick", function()
+            if row.key then ns.Party.Revoke(row.key) end
+        end)
+        row.playerName, row.scope = name, scope
+        return row
+    end
+
+    return function(width)
+        -- Measure the wrapped instructions after the scroll frame changes width.
+        local y = 572 + math.ceil(instructions:GetStringHeight()) + 12
+        for _, item in ipairs(choices) do
+            item.control:SetPoint("TOPLEFT", 0, -y)
+            item.control:SetHitRectInsets(0, 24 - width, -4, -4)
+            item.control:SetChecked(item.mode == (ns.db.partyMode or "ask"))
+            y = y + 28
+        end
+        heading:SetPoint("TOPLEFT", 0, -y - 12)
+        trustHelp:SetPoint("TOPLEFT", 0, -y - 38)
+        y = y + 38 + math.ceil(trustHelp:GetStringHeight()) + 12
+        local players = ns.Party.GetTrusted()
+        if #players == 0 then
+            empty:SetPoint("TOPLEFT", 0, -y)
+            empty:Show()
+            y = y + 20
+        else
+            empty:Hide()
+        end
+        for i, player in ipairs(players) do
+            local row = rows[i] or newRow()
+            rows[i], row.key = row, player.key
+            row:SetPoint("TOPLEFT", 0, -y)
+            row.playerName:SetWidth(width - 104)
+            row.playerName:SetText(player.name)
+            row.scope:SetText(player.permanent and "Always trusted" or "This party only")
+            local height = math.max(42, math.ceil(row.playerName:GetStringHeight()) + 26)
+            row:SetSize(width, height)
+            row:Show()
+            y = y + height
+        end
+        for i = #players + 1, #rows do
+            rows[i].key = nil
+            rows[i]:Hide()
+        end
+        content:SetHeight(y + 14)
+    end
+end
+
 function Options.Init()
     if category then return true end
     if not ns.db or not Settings or type(Settings.RegisterCanvasLayoutCategory) ~= "function"
@@ -139,14 +223,16 @@ function Options.Init()
         Options.Sync()
     end)
     text(488, "Reset restores size, text, positions and visible launcher buttons. Your queued flight, learned paths and recorded times are preserved.", "GameFontHighlightSmall", 42)
+    local syncParty = ns.Party and partySettings(content, text)
 
     local function resizeContent()
         local width = scroll:GetWidth()
-        if not finite(width) or width <= 0 then return end
+        if not finite(width) or width <= 0 then width = 544 end
         width = math.max(280, width - 4)
         content:SetWidth(width)
         for _, label in ipairs(wrapping) do label:SetWidth(width - 8) end
         for _, item in ipairs(sliders) do item.control:SetWidth(math.max(180, math.min(420, width - 88))) end
+        if syncParty then syncParty(width) end
     end
     scroll:HookScript("OnSizeChanged", resizeContent)
     syncControls = function()
