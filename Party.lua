@@ -5,7 +5,7 @@ ns.Party = Party
 -- Versioned group messages. Q carries the three stable flight IDs,
 -- R acknowledges that request, and C withdraws an unanswered invitation.
 -- X clears a shared queue, D reports a local clear, V confirms a live route,
--- and N reports that the departure master does not offer the flight.
+-- N reports a refused route, and A confirms one member's status message.
 -- Invitations need a plain party. A raid keeps existing flights linked.
 local prefix, lifetime, restoreGrace = "PreflightF1", 30, 10
 local frame, registered, invite, report, change, restoring, restoreTimer
@@ -19,22 +19,29 @@ local replies = {
     busy = "Busy", unavailable = "Unavailable", disabled = "Requests off",
 }
 
--- The response panel hides itself once nobody can still answer or verify.
--- Hiding keeps the report, so Clear queue still reaches everyone who joined.
-local settling, closeDelay = { waiting = true, pending = true, unverified = true }, 10
+-- Only the display times out. The actual party queue remains linked.
+local closeDelay, routeWait = 10, 120
+
+local function awaiting(row)
+    return row.code == "waiting" or row.code == "pending"
+end
 
 local function update()
     local current = report
     if current and not current.dismissed and not current.closing then
         local settled = true
         for _, row in ipairs(current.rows) do
-            if settling[row.code] then settled = false; break end
+            if awaiting(row) or (row.code == "unverified" and not row.checkElapsed) then
+                settled = false
+                break
+            end
         end
         if settled then
-            current.closing = true
+            local token = {}
+            current.closing = token
             C_Timer.After(closeDelay, function()
-                if report ~= current or current.dismissed then return end
-                current.dismissed = true
+                if report ~= current or current.dismissed or current.closing ~= token then return end
+                current.dismissed, current.autoClosed = true, true
                 update()
             end)
         end
@@ -141,16 +148,47 @@ local function send(message)
     return result == 0 or result == true
 end
 
-local function reply(request, code)
+-- WoW accepting a send does not guarantee the organizer received it.
+-- Retry only the latest status for each flight, never the action that
+-- produced it. A live result may need delivery after takeoff or rejection
+-- has consumed the queue. Older organizers ignore receipts, so bound retries.
+local notices = {}
+local function notify(queue, message, expires)
+    local notice = { message = message, organizer = queue.partySender }
+    notices[queue] = notice
+    local sent = false
+    local function attempt(index)
+        if notices[queue] ~= notice then return end
+        if expires and GetTime() >= expires then notices[queue] = nil; return end
+        if roster()[notice.organizer] then sent = send(message) or sent end
+        local delay = 2 ^ index
+        if index < 3 and (not expires or GetTime() + delay < expires) then
+            C_Timer.After(delay, function() attempt(index + 1) end)
+        else
+            notices[queue] = nil
+            if not sent then ns.Print("Could not send your flight status to the party.") end
+        end
+    end
+    attempt(0)
+end
+
+-- All recipients hear the same group channel and may send identical
+-- replies. Only a receipt naming us from the original organizer counts.
+local function receipt(member, target, message)
+    if target ~= readable(UnitGUID("player")) then return end
+    for queue, notice in pairs(notices) do
+        if notice.organizer == member.key and notice.message == message then
+            notices[queue] = nil
+        end
+    end
+end
+
+local function reply(request, code, queue)
+    local message = "R:" .. request.id .. ":" .. code
+    if not queue then send(message); return end
+    notify(queue, message, request.expires)
     -- Older senders ignore the new status and understand only "queued".
-    local notified
-    if code == "unverified" then
-        notified = send("R:" .. request.id .. ":unverified")
-        code = "queued"
-    end
-    if not send("R:" .. request.id .. ":" .. code) and code == "queued" and not notified then
-        ns.Print("Flight queued, but your party could not be notified.")
-    end
+    if code == "unverified" then send("R:" .. request.id .. ":queued") end
 end
 
 function Party.GetInvite()
@@ -227,19 +265,21 @@ end
 -- N tells 0.7.5 senders the master refused the flight. Older senders
 -- ignore it and show the D that follows as an ordinary clear.
 function Party.ClearQueue(queue, rejected)
+    notices[queue] = nil
     if not Party.InGroup() then return end
     if queue.partyShare and not send("X:" .. queue.partyShare) then
         ns.Print("Could not send the cancellation. Party members may still have the flight queued.")
     end
-    if queue.partyAccepted and roster()[queue.partySender] then
-        if rejected then send("N:" .. queue.partyAccepted) end
-        send("D:" .. queue.partyAccepted)
+    if queue.partyAccepted then
+        if rejected then notify(queue, "N:" .. queue.partyAccepted) end
+        if roster()[queue.partySender] then send("D:" .. queue.partyAccepted) end
     end
 end
 
 -- Replacing an accepted flight opts out of it, just like clearing it.
 -- Only Clear queue withdraws a flight we shared ourselves.
 function Party.Released(queue)
+    notices[queue] = nil
     if queue.partyAccepted and Party.InGroup() and roster()[queue.partySender] then
         send("D:" .. queue.partyAccepted)
     end
@@ -258,9 +298,7 @@ local function hasJoiners(queue)
 end
 
 function Party.Verified(queue)
-    if queue.partyAccepted and roster()[queue.partySender] then
-        send("V:" .. queue.partyAccepted)
-    end
+    if queue.partyAccepted then notify(queue, "V:" .. queue.partyAccepted) end
 end
 
 function Party.QueueChanged()
@@ -348,11 +386,24 @@ function Party.RespondChange(token, action)
 end
 
 local function setStatus(row, code, label)
-    row.code, row.status = code, label or replies[code]
+    label = label or replies[code]
+    if row.code == code and row.status == label then return end
+    row.code, row.status = code, label
+    -- Give each changed answer its full display time. Duplicate replies
+    -- and unrelated UI refreshes leave the existing timer alone.
+    report.closing = nil
 end
 
-local function awaiting(row)
-    return row.code == "waiting" or row.code == "pending"
+-- A long walk and a lost verification message look alike to the sender.
+-- Stop holding the panel open, without claiming the route was verified.
+local function watchRoute(row)
+    local current = report
+    C_Timer.After(routeWait, function()
+        if report ~= current or current.dismissed or row.code ~= "unverified" then return end
+        row.checkElapsed = true
+        setStatus(row, "unverified", "Accepted (no update)")
+        update()
+    end)
 end
 
 -- Remember only a real nearest result, never a party pin or a saved queue.
@@ -461,10 +512,15 @@ end
 local function acknowledge(member, id, code)
     if not report or report.id ~= id or GetTime() >= report.expires or not replies[code] then return end
     for _, row in ipairs(report.rows) do
-        if row.key == member.key and awaiting(row) then
-            setStatus(row, code)
-            update()
-            return
+        if row.key == member.key then
+            -- The fallback for older clients may arrive ahead of the real
+            -- answer. A live route verdict always wins over either reply.
+            if awaiting(row) or (code == "unverified" and row.code == "queued" and not row.verified) then
+                setStatus(row, code)
+                if code == "unverified" then watchRoute(row) end
+                update()
+            end
+            return row.code == code and (code == "queued" or code == "unverified")
         end
     end
 end
@@ -611,7 +667,7 @@ local function accept(request, source, destination, action, automatic)
     elseif action == "party" and not ns.db.partyTrusted[request.key] then
         sessionTrust[request.key] = request.sender
     end
-    reply(request, queue.pendingVerification and "unverified" or "queued")
+    reply(request, queue.pendingVerification and "unverified" or "queued", queue)
     syncOptions()
 end
 
@@ -654,6 +710,15 @@ local function receive(member, id, mapID, sourceID, destinationID)
     local request = { key = member.key, sender = member.name, id = id, token = token,
         mapID = mapID, sourceID = sourceID, destinationID = destinationID, partyZone = requestZone(id),
         expires = GetTime() + lifetime - math.max(age, 0) }
+    -- Re-sharing the same linked flight is a status check. A different
+    -- master's discovery record cannot answer for this departure.
+    local queue = ns.db.queue
+    if queue and queue.pendingVerification and queue.partySender == member.key
+        and queue.partyAccepted == shareKey(id) and queue.mapID == mapID
+        and queue.sourceID == sourceID and queue.destinationID == destinationID then
+        reply(request, "unverified", queue)
+        return
+    end
     local source, destination, preview = resolve(request)
     if not source then
         reply(request, destination)
@@ -699,6 +764,7 @@ local function clearShared(member, share)
     if not queue or queue.partySender ~= member.key or queue.partyAccepted ~= share or ns.attempt then return end
     -- Do not forward a remote cancellation or dismiss a different sender's
     -- invitation. Its replacement warning no longer applies.
+    notices[queue] = nil
     ns.db.queue = nil
     change = nil
     withdraw()
@@ -711,18 +777,29 @@ local function updateAccepted(member, share, action)
     if not report or report.share ~= share then return end
     for _, row in ipairs(report.rows) do
         if row.key == member.key then
-            local holding = row.code == "queued" or row.code == "unverified" or row.code == "already"
-            if action == "V" and row.code == "unverified" then
+            -- Live results can overtake an acceptance in transit. A
+            -- rejection can also arrive after its legacy clear fallback.
+            local holding = awaiting(row) or row.code == "timeout" or row.code == "queued"
+                or row.code == "unverified" or row.code == "already"
+            if action == "V" and holding then
+                row.verified = true
                 setStatus(row, "queued")
-            elseif action == "N" and holding then
+            elseif action == "N" and (holding or row.code == "cleared") then
                 setStatus(row, "rejected", "Not offered")
             elseif action == "D" and holding then
                 setStatus(row, "cleared", "Cleared")
             else
-                return
+                return action == "N" and row.code == "rejected"
+            end
+            if row.checkElapsed and (action == "V" or action == "N") then
+                row.checkElapsed = nil
+                if report.autoClosed then
+                    local result = action == "V" and "confirmed" or "not offered"
+                    ns.Print(member.name .. "'s flight to " .. report.destinationName .. " was " .. result .. ".")
+                end
             end
             update()
-            return
+            return action == "V" or action == "N"
         end
     end
 end
@@ -733,15 +810,23 @@ local function onMessage(tag, message, channel, sender)
         or #message > 96 or type(readable(sender)) ~= "string" then return end
     local member = partySender(sender)
     if not member then return end
+    local target, original = message:match("^A:([^:]+):(.+)$")
+    if target then receipt(member, target, original); return end
     local action, share = message:match("^([XDVN]):(%d+)$")
     if action and validShare(share) then
-        if action == "X" then clearShared(member, share) else updateAccepted(member, share, action) end
+        if action == "X" then
+            clearShared(member, share)
+        elseif updateAccepted(member, share, action) then
+            send("A:" .. member.key .. ":" .. message)
+        end
         return
     end
     local kind, id, data = message:match("^([QRC]):(%d+%.%d+%.%d+)(.*)$")
     if not id then return end
     if kind == "R" then
-        acknowledge(member, id, data:match("^:([a-z]+)$"))
+        if acknowledge(member, id, data:match("^:([a-z]+)$")) then
+            send("A:" .. member.key .. ":" .. message)
+        end
     elseif kind == "C" and data == "" then
         if invite and invite.key == member.key and invite.id == id then Party.CloseInvite() end
     elseif kind == "Q" and channel == "PARTY" and Party.IsGrouped() then
@@ -797,6 +882,7 @@ function Party.CheckMembership(left)
 
     -- Disarm first. Only an explicit choice can turn this into a personal
     -- flight. No invitation, reload or late click may bring it back.
+    notices[queue] = nil
     ns.db.queue = nil
     Party.QueueChanged()
     local choice = { kind = "left", token = {}, previous = queue, expires = GetTime() + lifetime,
@@ -810,6 +896,7 @@ function Party.CheckMembership(left)
 end
 
 local function rosterChanged(left)
+    if left then notices = {} end
     local members = not left and roster() or {}
     Party.CheckMembership(left)
     for key in pairs(sessionTrust) do

@@ -1,5 +1,16 @@
 # Preflight Forever changelog
 
+## 0.7.7
+
+### More reliable party flight responses
+
+**Update everyone in your party to 0.7.7 and type `/reload` for the full fix.**
+
+- **Fewer missed acceptances.** If the sender misses your reply, Preflight retries it up to three times. You only have to accept once. A retry never creates a second queue or starts another flight.
+- **Route checks can recover after takeoff.** Preflight retries a missed flight master result even after the recipient has departed or the master has refused the route. If two minutes pass without a result, the panel shows **Accepted (no update)** and can close without clearing the flight. A late result appears in the sender's chat after the panel closes automatically.
+- **Sharing the same flight again keeps pending checks visible.** Members still waiting for that flight master now show **Accepted (checking route)**. You can still see whether the route is offered. Independently queued flights stay separate.
+- **More time to read changes.** When everyone's answers are final, the panel stays open for 10 seconds after the last change. A late **Cleared** or **Not offered** gets the full 10 seconds. Duplicate messages don't extend the timer. Taking off still closes the sender's panel immediately.
+
 ## 0.7.6
 
 ### A settings window you can close with one Escape

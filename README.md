@@ -65,6 +65,7 @@ If you can't join, Preflight tells you why in chat, for example because you're i
 | --- | --- |
 | **Deciding** | The invitation is open on their screen. |
 | **Accepted** / **Accepted (checking route)** | The flight is queued. A route check means the flight master still has to confirm it when they arrive. |
+| **Accepted (no update)** | They accepted, but the sender hasn't received a route result in two minutes. The flight may still be waiting for the flight master. |
 | **Already queued** | They already have this exact flight. |
 | **Declined** / **Requests off** | They declined, or turned party requests off. |
 | **Out of zone** | They aren't in a zone that can join. |
@@ -76,7 +77,9 @@ If you can't join, Preflight tells you why in chat, for example because you're i
 | **Left party** | They left before the flight was settled. |
 | **No response** | No reply within 30 seconds. They may lack the addon or a compatible version. |
 
-The panel closes itself 10 seconds after everyone has a final answer, including a finished route check, and as soon as you take off. You can close it sooner with its X. Closing it never affects your ability to clear the flight for everyone who joined.
+With 0.7.7 on both sides, the sender confirms receipt of each acceptance and route result. Preflight retries missing updates up to three times. A retry only sends the status. Re-sharing the same flight keeps **Accepted (checking route)** visible for members awaiting verification, including after a visit to a different flight master.
+
+The panel closes 10 seconds after the last change once everyone has a final answer, or immediately when you take off. If a route result is still missing after two minutes, **Accepted (no update)** lets the panel close. A late result then appears in chat. You can close the panel sooner with its X. Closing it never affects your ability to clear the flight for everyone who joined.
 
 **Canceling a shared flight requires 0.7.1 or later on both sides.** If you shared the flight, **Clear queue**, right-clicking the floating button, and `/pf clear` all withdraw invitations and clear that flight for party members who accepted it. This works after the 30-second reply window and after a UI reload. Members must still be in your group and online to receive the cancellation.
 

@@ -73,7 +73,10 @@ local function client(server, surname, guid, saved)
                 equal(prefix, c.prefix)
                 -- Shared flights stay linked after the party becomes a raid.
                 equal(channel, server.raid and "RAID" or "PARTY")
+                if c.sent then c.sent[#c.sent + 1] = body end
                 if c.sendError and (not c.failPrefix or body:sub(1, 2) == c.failPrefix) then return c.sendError end
+                -- WoW reports success even when a packet is lost in transit.
+                if c.dropSends or (c.dropMessage and c.dropMessage(body)) then return 0 end
                 table.insert(server.packets, { prefix, body, channel, "Robin " .. c.surname })
                 return 0
             end,
@@ -138,7 +141,8 @@ local function party(setupAPI)
         local delivered = 0
         while #self.packets > 0 do
             delivered = delivered + 1
-            assert(delivered <= 10, "message loop")
+            -- A full party can send compatibility replies and receipts in one batch.
+            assert(delivered <= 32, "message loop")
             local packet = table.remove(self.packets, 1)
             for _, who in ipairs({ a, b }) do who:event("CHAT_MSG_ADDON", unpack(packet)) end
             for _, who in ipairs(self.extra) do who:event("CHAT_MSG_ADDON", unpack(packet)) end
@@ -282,6 +286,131 @@ local function openDarkshire(server, who, state)
     who:event("TAXIMAP_OPENED")
     server:advance(0.2)
 end
+
+test("acceptance recovers from send failures and silent losses without reapplying the player's choice", function()
+    for _, create in ipairs({ party, stranglethornParty }) do
+        for _, failure in ipairs({ "sendError", "dropSends" }) do
+            local s, a, b = create()
+            s:share()
+            b[failure] = 3
+            b:respond("always")
+            local queue = assert(b.ns.db.queue)
+            equal(s:status(), "pending")
+            equal(#b.ns.Party.GetTrusted(), 1)
+            b.ns.Party.Revoke(a.guid)
+            b[failure] = nil
+            s:advance(2)
+            equal(s:status(), create == party and "queued" or "unverified")
+            b.sent = {}
+            s:advance(6)
+            equal(#b.sent, 0)
+            equal(b.ns.db.queue, queue)
+            equal(#b.ns.Party.GetTrusted(), 0)
+            equal(b.ns.Party.GetInvite(), nil)
+            equal(b.takes, 0)
+        end
+    end
+end)
+
+test("the legacy queued fallback cannot suppress a retry of the lost unverified status", function()
+    local s, a, b = stranglethornParty()
+    s:share()
+    b.dropMessage = function(body) return body:match(":unverified$") end
+    b:respond("accept")
+    equal(s:status(), "queued")
+    b.dropMessage = nil
+    s:advance(2)
+    equal(s:status(), "unverified")
+    s:advance(12)
+    assert(a.ns.Party.GetReport())
+    openDarkshire(s, b, 2)
+    equal(s:status(), "rejected")
+    equal(b.takes, 0)
+end)
+
+test("a live route result delivered before the acceptance takes precedence over the delayed reply", function()
+    for _, state in ipairs({ 1, 2 }) do
+        local s, _, b = stranglethornParty()
+        s:share()
+        b.ns.Party.Respond(b.ns.Party.GetInvite().token, "accept")
+        local delayed = s.packets
+        assert(#delayed > 0)
+        s.packets = {}
+        equal(s:status(), "pending")
+        openDarkshire(s, b, state)
+        local final = state == 1 and "queued" or "rejected"
+        equal(s:status(), final)
+        s.packets = delayed
+        s:deliver()
+        s:advance(6)
+        equal(s:status(), final)
+        equal(b.ns.db.queue, nil)
+        equal(b.takes, state == 1 and 1 or 0)
+    end
+end)
+
+test("a lost acknowledgement can be sent again without duplicating the accepted queue", function()
+    local s, a, b = party()
+    s:share()
+    a.dropSends = true
+    b:respond("accept")
+    local queue = assert(b.ns.db.queue)
+    equal(s:status(), "queued")
+    a.dropSends, b.sent = false, {}
+    s:advance(2)
+    assert(#b.sent > 0, "recipient should retry the unacknowledged reply")
+    b.sent = {}
+    s:advance(6)
+    equal(#b.sent, 0)
+    equal(s:status(), "queued")
+    equal(b.ns.db.queue, queue)
+    equal(b.takes, 0)
+end)
+
+test("clearing or replacing a queue stops retries for its lost acceptance", function()
+    for _, action in ipairs({ "clear", "replace", "sender clear" }) do
+        local s, a, b = party()
+        s:share()
+        b.dropSends, b.sent = true, {}
+        b:respond("accept")
+        local original = assert(b.sent[1])
+        b.dropSends = false
+        local replacement
+        if action == "clear" then b.ns.Cancel()
+        elseif action == "replace" then replacement = assert(b.ns.Queue(b.other))
+        else a.ns.Cancel() end
+        s:deliver()
+        b.sent = {}
+        s:advance(8)
+        for _, message in ipairs(b.sent) do assert(message ~= original, "obsolete acceptance sent") end
+        equal(b.ns.db.queue, replacement)
+        if action ~= "sender clear" then assert(s:status() ~= "queued") end
+        equal(b.takes, 0)
+    end
+end)
+
+test("the flight master's result can be retried after takeoff or rejection consumes the queue", function()
+    for _, state in ipairs({ 1, 2 }) do
+        for _, failure in ipairs({ "sendError", "dropSends" }) do
+            local s, _, b = stranglethornParty()
+            s:share()
+            b:respond("accept")
+            s:advance(45) -- Route verification can outlive the invitation.
+            b[failure] = 3
+            openDarkshire(s, b, state)
+            equal(s:status(), "unverified")
+            equal(b.ns.db.queue, nil)
+            b[failure] = nil
+            s:advance(2)
+            equal(s:status(), state == 1 and "queued" or "rejected")
+            b.sent = {}
+            s:advance(6)
+            equal(#b.sent, 0)
+            equal(b.takes, state == 1 and 1 or 0)
+            equal(b.ns.db.queue, nil)
+        end
+    end
+end)
 
 test("an unverified party flight departs only from Darkshire after a live offer", function()
     local s, a, b = stranglethornParty()
@@ -1449,6 +1578,22 @@ local function statusOf(sender, name)
     end
 end
 
+test("receipts for other party members cannot suppress a lost auto-accept reply", function()
+    local s, a, b, c, d = fullParty()
+    for _, member in ipairs({ b, c, d }) do member.ns.Party.SetMode("all") end
+    c.dropSends = true
+    s:share()
+    local queue = assert(c.ns.db.queue)
+    equal(statusOf(a, "Robin Blue"), "queued")
+    equal(statusOf(a, "Robin Red"), "waiting")
+    equal(statusOf(a, "Robin White"), "queued")
+    c.dropSends = false
+    s:advance(2)
+    equal(statusOf(a, "Robin Red"), "queued")
+    equal(c.ns.db.queue, queue)
+    equal(c.takes, 0)
+end)
+
 local function toRaid(s, ...)
     local members = { ... }
     s.raid = true
@@ -1573,7 +1718,8 @@ test("an unverified flight clears when the queued master's full map leaves out t
     a:event("CHAT_MSG_ADDON", unpack(s.packets[2]))
     equal(s:status(), "cleared")
     s:deliver()
-    equal(s:status(), "cleared")
+    -- The more specific reason wins even if the fallback arrived first.
+    equal(s:status(), "rejected")
     s, a, b = stranglethornParty()
     s:share()
     b:respond("accept")
@@ -1841,6 +1987,173 @@ test("taking off closes the sender's panel but leaves open invitations", functio
     equal(a.ns.Party.GetReport(), nil)
     b:respond("accept")
     equal(b.ns.db.queue.partySender, a.guid)
+end)
+
+test("re-sharing a pending flight keeps its route check visible through verification or rejection", function()
+    for _, result in ipairs({ 1, 2 }) do
+        local s, a, b = stranglethornParty()
+        s:share()
+        b:respond("accept")
+        local accepted = assert(b.ns.db.queue)
+        local function repeatShare()
+            s:advance(3)
+            a.ns.Party.Share()
+            s:deliver()
+            equal(s:status(), "unverified")
+            equal(b.ns.Party.GetInvite(), nil)
+            equal(b.ns.db.queue, accepted)
+            equal(accepted.pendingVerification, true)
+            equal(accepted.partyAccepted, a.ns.db.queue.partyShare)
+        end
+        repeatShare()
+        -- A different master's answer cannot settle the original route.
+        b.taxiNodes[3].state = result == 1 and 2 or 1
+        visitBootyBay(s, b)
+        repeatShare()
+        s:advance(45)
+        equal(a.ns.Party.GetReport().rows[1].status, "Accepted (checking route)")
+        openDarkshire(s, b, result)
+        equal(a.ns.Party.GetReport().rows[1].status, result == 1 and "Accepted" or "Not offered")
+        equal(b.takes, result == 1 and 1 or 0)
+        s:advance(11)
+        equal(a.ns.Party.GetReport(), nil)
+    end
+end)
+
+test("re-sharing cannot reclaim a pending route kept as a personal flight", function()
+    local s, a, b = stranglethornParty()
+    s:share()
+    b:respond("accept")
+    b.peer = nil
+    b:event("GROUP_LEFT", 1)
+    b.ns.Party.RespondChange(b.ns.Party.GetChange().token, "keep")
+    local personal = assert(b.ns.db.queue)
+    equal(personal.pendingVerification, true)
+    b.peer = a
+    b:event("GROUP_ROSTER_UPDATE")
+    s:advance(3)
+    a.ns.Party.Share()
+    s:deliver()
+    equal(s:status(), "already")
+    equal(b.ns.Party.GetInvite(), nil)
+    a.ns.Cancel()
+    s:deliver()
+    equal(b.ns.db.queue, personal)
+    equal(personal.partyAccepted, nil)
+end)
+
+test("a new invitation for the same route cannot claim an earlier pending flight", function()
+    local s, a, b = stranglethornParty()
+    s:share()
+    b:respond("accept")
+    local previous = assert(b.ns.db.queue)
+    a.ns.Cancel()
+    s.packets = {} -- The recipient missed the cancellation.
+    s:advance(3)
+    s:share()
+    assert(a.ns.db.queue.partyShare ~= previous.partyAccepted)
+    equal(s:status(), "already")
+    equal(b.ns.Party.GetInvite(), nil)
+    a.ns.Cancel()
+    s:deliver()
+    equal(b.ns.db.queue, previous)
+end)
+
+test("a late clear gets a full ten seconds on the response panel", function()
+    local s, a, b = party()
+    s:share()
+    b:respond("accept")
+    s:advance(9)
+    b.ns.Cancel()
+    s:deliver()
+    equal(s:status(), "cleared")
+    s:advance(9)
+    equal(s:status(), "cleared")
+    s:advance(1)
+    equal(a.ns.Party.GetReport(), nil)
+end)
+
+test("unchanged roster updates and repeated replies do not extend the response panel", function()
+    local s, a, b = party()
+    s:share()
+    b.ns.Party.Respond(b.ns.Party.GetInvite().token, "accept")
+    local reply = assert(s.packets[1])
+    s:deliver()
+    s:advance(9)
+    a:event("GROUP_ROSTER_UPDATE")
+    a:event("CHAT_MSG_ADDON", unpack(reply))
+    s:deliver()
+    equal(s:status(), "queued")
+    s:advance(1)
+    equal(a.ns.Party.GetReport(), nil)
+end)
+
+test("an unanswered route check releases the panel but keeps the original queue linked", function()
+    local s, a, b = stranglethornParty()
+    s:share()
+    b:respond("accept")
+    local accepted = b.ns.db.queue
+    s:advance(119)
+    equal(a.ns.Party.GetReport().rows[1].status, "Accepted (checking route)")
+    s:advance(1)
+    equal(a.ns.Party.GetReport().rows[1].status, "Accepted (no update)")
+    s:advance(9)
+    assert(a.ns.Party.GetReport())
+    s:advance(1)
+    equal(a.ns.Party.GetReport(), nil)
+    equal(b.ns.db.queue, accepted)
+    equal(accepted.pendingVerification, true)
+    a.ns.Cancel()
+    s:deliver()
+    equal(b.ns.db.queue, nil)
+end)
+
+test("a route verdict after automatic dismissal reaches chat once and never reopens the panel", function()
+    for _, state in ipairs({ 1, 2 }) do
+        local s, a, b = stranglethornParty()
+        s:share()
+        b:respond("accept")
+        s:advance(131)
+        local messages = a:listen()
+        a.dropSends = true -- Force the same verification to arrive twice.
+        openDarkshire(s, b, state)
+        a.dropSends = false
+        s:advance(2)
+        equal(#messages, 1)
+        assert(said(messages, state == 1 and "was confirmed" or "was not offered"))
+        equal(a.ns.Party.GetReport(), nil)
+        equal(b.takes, state == 1 and 1 or 0)
+    end
+end)
+
+test("a complete outage during verification has a finite retry and display budget", function()
+    local s, a, b = stranglethornParty()
+    s:share()
+    b:respond("accept")
+    b.dropSends, b.sent = true, {}
+    openDarkshire(s, b, 1)
+    s:advance(140)
+    equal(b.takes, 1)
+    equal(b.ns.db.queue, nil)
+    equal(#b.sent, 4)
+    equal(a.ns.Party.GetReport(), nil)
+end)
+
+test("a different member cannot acknowledge the organizer's missing receipt", function()
+    local s, a, b, c = fullParty()
+    s:share()
+    b.ns.Party.Respond(b.ns.Party.GetInvite().token, "accept")
+    local acceptance = table.remove(s.packets, 1)
+    a:event("CHAT_MSG_ADDON", unpack(acceptance))
+    local ack = assert(table.remove(s.packets, 1))
+    assert(#ack[2] <= 96 and ack[2]:match("^A:"))
+    b:event("CHAT_MSG_ADDON", ack[1], ack[2], "PARTY", "Robin " .. c.surname)
+    b.sent = {}
+    s:advance(2)
+    equal(#b.sent, 1)
+    equal(b.sent[1], acceptance[2])
+    s:advance(6)
+    equal(#b.sent, 1)
 end)
 
 print(string.format("%d party invitation tests passed", passed))
