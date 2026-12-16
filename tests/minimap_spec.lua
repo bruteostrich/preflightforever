@@ -84,7 +84,7 @@ local function harness(options)
         Hide = function(self) self.shown = false end,
     }
     local ns = { db = options.db or {}, API = { Faction = function() return h.faction end },
-        Options = { Open = function() h.optionsOpened = h.optionsOpened + 1 end },
+        Options = { Toggle = function() h.optionsOpened = h.optionsOpened + 1 end },
         Toggle = function() h.opened = h.opened + 1 end }
     h.ns = ns
     assert(loadfile("Minimap.lua"))("PreflightForever", ns)

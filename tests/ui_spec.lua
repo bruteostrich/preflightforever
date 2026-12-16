@@ -1687,12 +1687,32 @@ test("layout reset restores access without erasing flight data or behavior prefe
     equal(h.ns.db.autoDepart, false)
 end)
 
-test("settings button opens the addon settings", function()
+test("settings button toggles the standalone settings window", function()
     local h = harness()
-    local opened = 0
-    h.ns.Options = { Open = function() opened = opened + 1 end }
+    local toggled = 0
+    h.ns.Options = { Toggle = function() toggled = toggled + 1 end }
     h:click(h:button("Settings"))
-    equal(opened, 1)
+    equal(toggled, 1)
+end)
+
+test("the floating button has its own scale, separate from the planner", function()
+    local h = harness()
+    h:preview()
+    h.ns.db.uiScale, h.ns.db.buttonScale = 1.5, 0.75
+    h.ns.UI.ApplySettings()
+    near(h.window:GetScale(), 1.5)
+    near(h.launcher:GetScale(), 0.75)
+    h.ns.db.buttonScale = 2
+    h.ns.UI.ApplySettings()
+    near(h.window:GetScale(), 1.5)
+    near(h.launcher:GetScale(), 2)
+    h.ns.db.uiScale = 1
+    h.ns.UI.ApplySettings()
+    near(h.window:GetScale(), 1)
+    near(h.launcher:GetScale(), 2)
+    h.ns.UI.ResetLayout()
+    equal(h.ns.db.buttonScale, 1)
+    near(h.launcher:GetScale(), 1)
 end)
 
 test("hiding during resize stops sizing and allows later scale changes", function()
@@ -1750,6 +1770,14 @@ test("the response panel names the zones that can join", function()
     equal(report.zones:IsShown(), true)
     equal(report.zones:GetText(), "Can join from: Duskwood or Stranglethorn Vale")
     equal(report.rows[1].status:GetText(), "Not offered")
+    -- An acceptance awaiting its route check reads as accepted, in green.
+    h.report.rows[2] = { name = "Robin Browning", status = "Accepted (checking route)", code = "unverified" }
+    h.ns.UI.UpdateParty()
+    equal(report.rows[2].status:GetText(), "Accepted (checking route)")
+    equal(report.rows[2].status.textColor[1], 0.4)
+    assert(report.rows[2].status:GetWidth() >= 214)
+    assert(report.rows[2].status.points[1][2] + report.rows[2].status:GetWidth() <= report:GetWidth() - 20)
+    assert(report.rows[2].name.points[1][2] + report.rows[2].name:GetWidth() <= report.rows[2].status.points[1][2])
     h.report.zones = nil
     h.ns.UI.UpdateParty()
     equal(report.zones:IsShown(), false)

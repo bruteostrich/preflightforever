@@ -14,12 +14,31 @@ local sessionTrust, seen = {}, {}
 local sequence, nextShare = 0, 0
 local modes = { ask = true, leader = true, all = true, off = true }
 local replies = {
-    pending = "Deciding", queued = "Accepted", unverified = "Queued (unverified)", already = "Already queued",
+    pending = "Deciding", queued = "Accepted", unverified = "Accepted (checking route)", already = "Already queued",
     declined = "Declined", unknown = "Unknown destination", zone = "Out of zone",
     busy = "Busy", unavailable = "Unavailable", disabled = "Requests off",
 }
 
+-- The response panel hides itself once nobody can still answer or verify.
+-- Hiding keeps the report, so Clear queue still reaches everyone who joined.
+local settling, closeDelay = { waiting = true, pending = true, unverified = true }, 10
+
 local function update()
+    local current = report
+    if current and not current.dismissed and not current.closing then
+        local settled = true
+        for _, row in ipairs(current.rows) do
+            if settling[row.code] then settled = false; break end
+        end
+        if settled then
+            current.closing = true
+            C_Timer.After(closeDelay, function()
+                if report ~= current or current.dismissed then return end
+                current.dismissed = true
+                update()
+            end)
+        end
+    end
     if ns.UI.UpdateParty then ns.UI.UpdateParty() end
 end
 
@@ -251,8 +270,11 @@ function Party.QueueChanged()
     update()
 end
 
+-- After takeoff the sender can no longer change or clear the flight.
+-- Late replies still update the hidden report.
 function Party.Departed()
     change = nil
+    if report then report.dismissed = true end
     update()
 end
 

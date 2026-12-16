@@ -1,7 +1,8 @@
 local _, ns = ...
 local Options = {}
 ns.Options = Options
-local panel, category, syncControls
+local panel, category, window
+local syncers = {}
 
 local function finite(value)
     return type(value) == "number" and value == value and value > -math.huge and value < math.huge
@@ -16,13 +17,15 @@ local function apply()
     if ns.UI and ns.UI.ApplySettings then ns.UI.ApplySettings() end
 end
 
+-- The game's AddOns page and the standalone window each own their widgets.
+-- Every change refreshes both, so neither shows a stale value.
 function Options.Sync()
-    if syncControls then syncControls() end
+    for _, sync in ipairs(syncers) do sync() end
 end
 
-local function partySettings(content, text)
-    text(546, "Party flight requests", "GameFontNormalLarge")
-    local instructions = text(572, "You can join from the flight master's zone or from the sender's zone if that master is their closest. You always confirm before replacing a different flight.")
+local function partySettings(content, text, top)
+    text(top, "Party flight requests", "GameFontNormalLarge")
+    local instructions = text(top + 26, "You can join from the flight master's zone or from the sender's zone if that master is their closest. You always confirm before replacing a different flight.")
     local choices, rows = {}, {}
     local function choice(mode, caption)
         local control = CreateFrame("CheckButton", nil, content, "UIRadioButtonTemplate")
@@ -66,7 +69,7 @@ local function partySettings(content, text)
 
     return function(width)
         -- Measure the wrapped instructions after the scroll frame changes width.
-        local y = 572 + math.ceil(instructions:GetStringHeight()) + 12
+        local y = top + 26 + math.ceil(instructions:GetStringHeight()) + 12
         for _, item in ipairs(choices) do
             item.control:SetPoint("TOPLEFT", 0, -y)
             item.control:SetHitRectInsets(0, 24 - width, -4, -4)
@@ -104,32 +107,28 @@ local function partySettings(content, text)
     end
 end
 
-function Options.Init()
-    if category then return true end
-    if not ns.db or not Settings or type(Settings.RegisterCanvasLayoutCategory) ~= "function"
-        or type(Settings.RegisterAddOnCategory) ~= "function" then return false end
+-- Build one complete copy of the settings inside container. Widget names
+-- start with prefix, so both copies can exist at once.
+local function build(container, prefix)
     if ns.Layout then ns.Layout.Normalize(ns.db) end
 
-    panel = CreateFrame("Frame", "PreflightOptionsPanel", UIParent)
-    panel:Hide()
-
-    local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    local title = container:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", 16, -16)
     title:SetText("Preflight Forever")
 
-    local description = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    local description = container:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     description:SetPoint("TOPLEFT", 16, -46)
     description:SetPoint("TOPRIGHT", -24, -46)
     description:SetJustifyH("LEFT")
     description:SetText("Settings are saved for this character and take effect immediately.")
 
-    -- The settings page stays at the game's normal scale. Only Preflight's
-    -- own planner/launcher receive the addon scale, never UIParent or ElvUI.
-    local scroll = CreateFrame("ScrollFrame", "PreflightOptionsScroll", panel, "UIPanelScrollFrameTemplate")
+    -- Settings stay at the game's normal scale. Only Preflight's own planner
+    -- and launcher receive the addon scales, never UIParent or ElvUI.
+    local scroll = CreateFrame("ScrollFrame", prefix .. "Scroll", container, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", 16, -82)
     scroll:SetPoint("BOTTOMRIGHT", -38, 16)
-    local content = CreateFrame("Frame", "PreflightOptionsContent", scroll)
-    content:SetSize(540, 534)
+    local content = CreateFrame("Frame", prefix .. "Content", scroll)
+    content:SetSize(540, 654)
     scroll:SetScrollChild(content)
 
     local wrapping, sliders, checks = {}, {}, {}
@@ -182,12 +181,14 @@ function Options.Init()
         return control
     end
 
-    slider("uiScale", "PreflightOptionsUIScaleSlider", "Addon UI scale", 0, 75, 200)
-    text(70, "100% uses a consistent on-screen size. Preflight scale is independent of WoW and ElvUI; their settings are unchanged.", "GameFontHighlight", 44)
+    slider("uiScale", prefix .. "UIScaleSlider", "Planner scale", 0, 75, 200)
+    text(70, "Sizes the planner and party flight windows. 100% uses a consistent on-screen size, independent of WoW and ElvUI scaling.", "GameFontHighlight", 44)
     local scaleNotice = text(114, "", "GameFontNormalSmall", 16)
     scaleNotice:Hide()
-    slider("textScale", "PreflightOptionsTextScaleSlider", "Planner text size", 150, 100, 150)
+    slider("textScale", prefix .. "TextScaleSlider", "Planner text size", 150, 100, 150)
     text(220, "Enlarge list and detail text separately from the window. Drag the planner's lower-right corner to resize its layout.", "GameFontHighlight", 44)
+    slider("buttonScale", prefix .. "ButtonScaleSlider", "Floating button scale", 274, 75, 200)
+    text(344, "Sizes only the floating gryphon button. The minimap button follows your minimap's size.", "GameFontHighlight", 44)
 
     local function checkbox(key, name, caption, y)
         local control = CreateFrame("CheckButton", name, content, "UICheckButtonTemplate")
@@ -204,26 +205,26 @@ function Options.Init()
         checks[#checks + 1] = { control = control, key = key }
     end
 
-    checkbox("showDestinationTooltips", "PreflightOptionsTooltipCheck", "Show destination tooltips", 274)
-    checkbox("showFloatingButton", "PreflightOptionsFloatingCheck", "Show floating button", 312)
-    checkbox("showMinimapButton", "PreflightOptionsMinimapCheck", "Show minimap button", 350)
-    text(390, "Bottom details remain visible without tooltips. You can always type /pf to open the planner, even with both buttons hidden.", "GameFontHighlight", 44)
+    checkbox("showDestinationTooltips", prefix .. "TooltipCheck", "Show destination tooltips", 394)
+    checkbox("showFloatingButton", prefix .. "FloatingCheck", "Show floating button", 432)
+    checkbox("showMinimapButton", prefix .. "MinimapCheck", "Show minimap button", 470)
+    text(510, "Bottom details remain visible without tooltips. You can always type /pf to open the planner, even with both buttons hidden.", "GameFontHighlight", 44)
 
     local function button(name, caption, x, width, callback)
         local control = CreateFrame("Button", name, content, "UIPanelButtonTemplate")
-        control:SetPoint("TOPLEFT", x, -448)
+        control:SetPoint("TOPLEFT", x, -568)
         control:SetSize(width, 28)
         control:SetText(caption)
         control:SetScript("OnClick", callback)
         return control
     end
-    button("PreflightOptionsOpenPlanner", "Open planner", 0, 140, function() ns.UI.Show() end)
-    button("PreflightOptionsResetLayout", "Reset layout", 154, 140, function()
+    button(prefix .. "OpenPlanner", "Open planner", 0, 140, function() ns.UI.Show() end)
+    button(prefix .. "ResetLayout", "Reset layout", 154, 140, function()
         ns.UI.ResetLayout()
         Options.Sync()
     end)
-    text(488, "Reset restores size, text, positions and visible launcher buttons. Your queued flight, learned paths and recorded times are preserved.", "GameFontHighlightSmall", 42)
-    local syncParty = ns.Party and partySettings(content, text)
+    text(608, "Reset restores sizes, scales, text, positions and visible launcher buttons. Your queued flight, learned paths and recorded times are preserved.", "GameFontHighlightSmall", 42)
+    local syncParty = ns.Party and partySettings(content, text, 666)
 
     local function resizeContent()
         local width = scroll:GetWidth()
@@ -235,7 +236,7 @@ function Options.Init()
         if syncParty then syncParty(width) end
     end
     scroll:HookScript("OnSizeChanged", resizeContent)
-    syncControls = function()
+    local function sync()
         if ns.Layout then ns.Layout.Normalize(ns.db) end
         syncing = true
         for _, item in ipairs(sliders) do
@@ -257,19 +258,88 @@ function Options.Init()
         syncing = false
         resizeContent()
     end
-    panel:SetScript("OnShow", syncControls)
-    syncControls()
+    container:SetScript("OnShow", sync)
+    syncers[#syncers + 1] = sync
+    sync()
+end
 
+-- Registers the page under the game's Options > AddOns. The standalone
+-- window does not depend on it, so a missing Settings API is retried later.
+function Options.Init()
+    if category then return true end
+    if not ns.db or not Settings or type(Settings.RegisterCanvasLayoutCategory) ~= "function"
+        or type(Settings.RegisterAddOnCategory) ~= "function" then return false end
+    panel = CreateFrame("Frame", "PreflightOptionsPanel", UIParent)
+    panel:Hide()
+    build(panel, "PreflightOptions")
     category = Settings.RegisterCanvasLayoutCategory(panel, "Preflight Forever")
     Settings.RegisterAddOnCategory(category)
     return true
 end
 
-function Options.Open()
-    if not Options.Init() or type(Settings.OpenToCategory) ~= "function" then
-        ns.Print("Addon options are not available yet. Try again after loading into the world.")
-        return false
+local function place(frame)
+    frame:ClearAllPoints()
+    local saved = ns.db.settingsPosition
+    if type(saved) == "table" and type(saved.point) == "string" and type(saved.relativePoint) == "string"
+        and finite(saved.x) and finite(saved.y) then
+        frame:SetPoint(saved.point, UIParent, saved.relativePoint, saved.x, saved.y)
+    else
+        frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     end
-    Settings.OpenToCategory(category:GetID())
+end
+
+-- A plain movable window. WoW's own settings window returns to the game
+-- menu when closed, so it takes two Escapes; this one closes with one.
+local function createWindow()
+    local frame = CreateFrame("Frame", "PreflightSettingsWindow", UIParent, "BackdropTemplate")
+    frame:Hide()
+    frame:SetSize(620, 640)
+    frame:SetFrameStrata("DIALOG")
+    frame:SetBackdrop({
+        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+        edgeSize = 24, insets = { left = 6, right = 6, top = 6, bottom = 6 },
+    })
+    frame:EnableMouse(true)
+    frame:SetMovable(true)
+    frame:SetClampedToScreen(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    frame:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local point, _, relativePoint, x, y = self:GetPoint(1)
+        if point then
+            ns.db.settingsPosition = { point = point, relativePoint = relativePoint, x = x, y = y }
+        end
+    end)
+    place(frame)
+    build(frame, "PreflightSettings")
+    local close = CreateFrame("Button", "PreflightSettingsClose", frame, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", -6, -6)
+    close:SetScript("OnClick", function() frame:Hide() end)
+    if type(UISpecialFrames) == "table" then
+        UISpecialFrames[#UISpecialFrames + 1] = "PreflightSettingsWindow"
+    end
+    return frame
+end
+
+function Options.Open()
+    if not ns.db then return false end
+    Options.Init()
+    window = window or createWindow()
+    window:Show()
     return true
+end
+
+function Options.Toggle()
+    if window and window:IsShown() then
+        window:Hide()
+        return true
+    end
+    return Options.Open()
+end
+
+function Options.ResetPosition()
+    ns.db.settingsPosition = nil
+    if window then place(window) end
 end

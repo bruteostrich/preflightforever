@@ -1,4 +1,5 @@
 local passed = 0
+local unpack = table.unpack or unpack
 local function equal(actual, expected)
     assert(actual == expected, "expected " .. tostring(expected) .. ", got " .. tostring(actual))
 end
@@ -52,6 +53,17 @@ local function harness(db)
         self.shown = true
         if self.scripts.OnShow then self.scripts.OnShow(self) end
     end
+    function methods:IsShown() return self.shown end
+    function methods:ClearAllPoints() self.points = {} end
+    function methods:GetPoint(index) return unpack(self.points[index or 1] or {}) end
+    function methods:SetFrameStrata(strata) self.strata = strata end
+    function methods:SetBackdrop(backdrop) self.backdrop = backdrop end
+    function methods:EnableMouse(enabled) self.mouse = enabled end
+    function methods:SetMovable(movable) self.movable = movable end
+    function methods:SetClampedToScreen(clamped) self.clamped = clamped end
+    function methods:RegisterForDrag(button) self.dragButton = button end
+    function methods:StartMoving() self.moving = true end
+    function methods:StopMovingOrSizing() self.moving = false end
     local function widget(kind, name, parent, template)
         local self = setmetatable({ kind = kind, name = name, parent = parent,
             template = template, points = {}, scripts = {}, shown = true }, { __index = methods })
@@ -68,6 +80,7 @@ local function harness(db)
         return self
     end
     CreateFrame = widget
+    UISpecialFrames = {}
     UIParent = widget("Frame", "UIParent")
     UIParent.scale = 0.64
     UIParent.SetScale = function() h.globalScaleWrites = h.globalScaleWrites + 1; error("Changed global UI scale") end
@@ -264,28 +277,115 @@ test("layout reset uses the UI reset and synchronizes controls without touching 
     equal(h.applied, 0)
 end)
 
-test("open-planner button and category navigation use their own entry points", function()
+test("open-planner button and the standalone window use their own entry points", function()
     local h = harness()
     h:init()
     h:click("PreflightOptionsOpenPlanner")
     equal(h.opened, 1)
     assert(h.O.Open())
-    equal(h.categoryOpened, 77)
+    local window = assert(h.names.PreflightSettingsWindow)
+    equal(window.shown, true)
+    equal(window.parent, UIParent)
+    equal(window.strata, "DIALOG")
+    -- The planner's buttons never open WoW's own settings window.
+    equal(h.categoryOpened, nil)
     equal(h.registered, 1)
     equal(h.applied, 0)
+    h:click("PreflightSettingsOpenPlanner")
+    equal(h.opened, 2)
+    assert(h.O.Toggle())
+    equal(window.shown, false)
+    assert(h.O.Toggle())
+    equal(window.shown, true)
+    h:click("PreflightSettingsClose")
+    equal(window.shown, false)
+end)
+
+test("one Escape closes the standalone window", function()
+    local h = harness()
+    assert(h.O.Open())
+    assert(h.O.Open())
+    local count = 0
+    for _, name in ipairs(UISpecialFrames) do
+        if name == "PreflightSettingsWindow" then count = count + 1 end
+    end
+    equal(count, 1)
 end)
 
 test("a missing settings API can recover later without creating duplicate panels", function()
     local h = harness()
     Settings = nil
     equal(h.O.Init(), false)
-    equal(h.O.Open(), false)
+    assert(h.O.Open())
+    equal(h.names.PreflightSettingsWindow.shown, true)
     equal(h.registered, 0)
-    equal(#h.messages, 1)
+    equal(#h.messages, 0)
     Settings = h.settings
     assert(h.O.Open())
     equal(h.registered, 1)
-    equal(h.categoryOpened, 77)
+    assert(h.O.Open())
+    equal(h.registered, 1)
+end)
+
+test("the game page and the standalone window stay in step", function()
+    local h = harness()
+    h:init()
+    assert(h.O.Open())
+    local standalone = h.names.PreflightSettingsUIScaleSlider
+    standalone:SetValue(150)
+    equal(h.ns.db.uiScale, 1.5)
+    equal(h.applied, 1)
+    h.O.Sync()
+    equal(h.scale.value, 150)
+    equal(h.scale.valueText.text, "150%")
+    h:click("PreflightOptionsFloatingCheck", false)
+    equal(h.ns.db.showFloatingButton, false)
+    h.O.Sync()
+    equal(h.names.PreflightSettingsFloatingCheck.checked, false)
+end)
+
+test("the floating button scale is separate and starts from the old shared scale", function()
+    local h = harness({ uiScale = 1.5 })
+    h:init()
+    local button = h.names.PreflightOptionsButtonScaleSlider
+    equal(button.minimum, 75)
+    equal(button.maximum, 200)
+    equal(button.valueText.text, "150%")
+    equal(h.ns.db.buttonScale, 1.5)
+    button:SetValue(80)
+    equal(h.ns.db.buttonScale, 0.8)
+    equal(h.ns.db.uiScale, 1.5)
+    h.scale:SetValue(100)
+    equal(h.ns.db.uiScale, 1)
+    equal(h.ns.db.buttonScale, 0.8)
+    local fresh = harness()
+    fresh:init()
+    equal(fresh.ns.db.buttonScale, 1)
+end)
+
+test("the standalone window remembers where it was dragged until a layout reset", function()
+    local h = harness()
+    assert(h.O.Open())
+    local window = h.names.PreflightSettingsWindow
+    equal(window.points[1][1], "CENTER")
+    window.scripts.OnDragStart(window)
+    equal(window.moving, true)
+    window.points = { { "TOPLEFT", UIParent, "TOPLEFT", 40, -60 } }
+    window.scripts.OnDragStop(window)
+    equal(window.moving, false)
+    local saved = h.ns.db.settingsPosition
+    equal(saved.point, "TOPLEFT")
+    equal(saved.x, 40)
+    equal(saved.y, -60)
+    local again = harness({ settingsPosition = saved })
+    assert(again.O.Open())
+    local restored = again.names.PreflightSettingsWindow.points[1]
+    equal(restored[1], "TOPLEFT")
+    equal(restored[4], 40)
+    equal(restored[5], -60)
+    again.O.ResetPosition()
+    equal(again.ns.db.settingsPosition, nil)
+    equal(again.names.PreflightSettingsWindow.points[1][1], "CENTER")
 end)
 
 test("scrollable options content adjusts its width and preserves inherited scroll behavior", function()

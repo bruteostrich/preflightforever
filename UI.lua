@@ -425,7 +425,9 @@ local function applyLayout()
     local changed = not layout or layout.width ~= nextLayout.width or layout.height ~= nextLayout.height
         or layout.scale ~= nextLayout.scale or layout.fontScale ~= nextLayout.fontScale
         or layout.availableWidth ~= nextLayout.availableWidth or layout.availableHeight ~= nextLayout.availableHeight
+        or layout.buttonScale ~= nextLayout.buttonScale
     local reposition = not layout or layout.scale ~= nextLayout.scale
+    local moveButton = not layout or layout.buttonScale ~= nextLayout.buttonScale
     layout = nextLayout
     if not changed then return end
     layoutBusy = true
@@ -436,9 +438,10 @@ local function applyLayout()
     end
     -- Only our own frames get a scale. The shared GameTooltip and ElvUI are
     -- deliberately left on the user's normal game/tooltip settings.
-    launcher:SetScale(layout.scale)
+    -- The floating button has its own scale, separate from the planner's.
+    launcher:SetScale(layout.buttonScale)
     if reposition and not dragging and not resizing then restore(window, ns.db.windowPosition) end
-    if reposition and not launcher.dragging then restore(launcher, ns.db.buttonPosition, -180, -100) end
+    if moveButton and not launcher.dragging then restore(launcher, ns.db.buttonPosition, -180, -100) end
     for _, entry in ipairs(fontEntries) do applyFont(entry, layout.fontScale) end
     local p, f = layout.padding, layout.fontScale
     place(originText, window, p, layout.originY, layout.width - 2 * p, layout.originHeight)
@@ -803,8 +806,9 @@ function UI.ResetPosition()
 end
 
 function UI.ResetLayout()
-    ns.db.uiScale, ns.db.textScale, ns.db.windowSize = nil, nil, nil
+    ns.db.uiScale, ns.db.buttonScale, ns.db.textScale, ns.db.windowSize = nil, nil, nil, nil
     ns.db.buttonPosition, ns.db.windowPosition, ns.db.minimapAngle = nil, nil, nil
+    if ns.Options and ns.Options.ResetPosition then ns.Options.ResetPosition() end
     ns.db.showFloatingButton, ns.db.showMinimapButton = true, true
     layout = nil
     UI.ApplySettings()
@@ -1014,7 +1018,7 @@ function UI.Init()
     cancel:SetScript("OnLeave", function() GameTooltip:Hide() end)
     depart = button(window, "Depart now", 130, ns.Depart)
     depart:SetPoint("BOTTOMRIGHT", -20, 10)
-    settingsButton = button(window, "Settings", 92, function() if ns.Options then ns.Options.Open() end end)
+    settingsButton = button(window, "Settings", 92, function() if ns.Options then ns.Options.Toggle() end end)
     partyButton = button(window, "Queue Party", 120, function() ns.Party.Share() end)
     partyButton:Hide()
     partyButton:SetScript("OnEnter", function(self)

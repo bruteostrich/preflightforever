@@ -150,7 +150,7 @@ function Launcher.Init()
     button:SetScript("OnClick", function(self, mouseButton)
         if self.dragged then return end
         if mouseButton == "RightButton" then
-            if ns.Options then ns.Options.Open() end
+            if ns.Options then ns.Options.Toggle() end
         elseif ns.Toggle then ns.Toggle() end
     end)
     button:SetScript("OnEnter", function(self)

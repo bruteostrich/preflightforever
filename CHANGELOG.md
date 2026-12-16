@@ -1,5 +1,20 @@
 # Preflight Forever changelog
 
+## 0.7.6
+
+### A settings window you can close with one Escape
+
+The planner's **Settings** button, a right-click on the minimap button, and `/pf options` now open Preflight's own settings window. Drag it wherever you like; it remembers its position. One **Escape** closes it. WoW's own settings page, which returns to the game menu when closed and needed two Escapes, is still under **Options → AddOns → Preflight Forever**. Both show the same controls and stay in step.
+
+### Size the floating button separately
+
+The new **Floating button scale** slider sizes only the floating gryphon button. The renamed **Planner scale** slider sizes the planner and party flight windows. After updating, the button keeps the size it had with your previous addon scale. **Reset layout** sets both to 100%.
+
+### Party flight responses
+
+- The response panel now closes by itself 10 seconds after everyone has a final answer, and as soon as you take off. Closing it never stops **Clear queue** from reaching everyone who joined.
+- A member whose flight master still has to confirm the route now shows **Accepted (checking route)** in green, instead of a gold **Queued (unverified)** that looked like they hadn't answered.
+
 ## 0.7.5
 
 **Update everyone in your party to 0.7.5 and type `/reload`.** Raid support and the **Not offered** status need 0.7.5 on both sides.

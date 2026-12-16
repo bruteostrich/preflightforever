@@ -20,6 +20,9 @@ end
 function Layout.Normalize(database)
     local db = type(database) == "table" and database or {}
     db.uiScale = bounded(db.uiScale, 0.75, 2, 1)
+    -- The floating button had the planner's scale before 0.7.6. Start from
+    -- it so upgrading never changes the button's size on its own.
+    db.buttonScale = bounded(db.buttonScale, 0.75, 2, db.uiScale)
     db.textScale = bounded(db.textScale, 1, 1.5, 1)
     db.windowSize = type(db.windowSize) == "table" and db.windowSize or {}
     db.windowSize.width = bounded(db.windowSize.width, 400, 4096, 900)
@@ -99,6 +102,8 @@ function Layout.Compute(parentWidth, parentHeight, parentScale, database, physic
 
     return {
         scale = effectiveScale * parentUnitsPerPixel,
+        -- The 48-pixel floating button fits any screen, so it needs no cap.
+        buttonScale = db.buttonScale * parentUnitsPerPixel,
         effectiveScale = effectiveScale,
         frameEffectiveScale = effectiveScale * parentUnitsPerPixel * parentScale,
         requestedScale = db.uiScale,

@@ -206,4 +206,21 @@ test("missing physical dimensions and invalid parent data have finite fallbacks"
     equal(layout.physicalHeight, 1080)
 end)
 
+test("the floating button scale is bounded, migrates from the shared scale and is never capped", function()
+    equal(Layout.Normalize({}).buttonScale, 1)
+    equal(Layout.Normalize({ uiScale = 1.5 }).buttonScale, 1.5)
+    equal(Layout.Normalize({ uiScale = 1.5, buttonScale = 0.8 }).buttonScale, 0.8)
+    equal(Layout.Normalize({ buttonScale = 9 }).buttonScale, 2)
+    equal(Layout.Normalize({ buttonScale = 0 / 0 }).buttonScale, 1)
+    -- A small screen caps the planner, but the 48-pixel button keeps its size.
+    local layout = Layout.Compute(1280, 720, 1, { uiScale = 2, buttonScale = 2 }, 1280, 720)
+    equal(layout.capped, true)
+    assert(layout.effectiveScale < 2)
+    near(layout.buttonScale, 2)
+    -- On a 768-unit base the frame scale converts physical pixels to frame units.
+    local scaled = Layout.Compute(1920 * 768 / 1080, 768, 1, { buttonScale = 1.25 }, 1920, 1080)
+    near(scaled.buttonScale, 1.25 * 768 / 1080)
+    near(scaled.buttonScale / scaled.scale, 1.25)
+end)
+
 print(string.format("%d layout tests passed", passed))

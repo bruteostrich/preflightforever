@@ -18,13 +18,13 @@ Bundled flight-route data matches client build **1.60.1.71091**. After upgrading
 ## Use
 
 - **Left-click** the floating button to open or close the planner; **drag** it to move it.
-- **Left-click** the minimap button to open or close the planner, **right-click** it to open addon settings, and **drag** it around the minimap's edge. Both buttons are shown by default; addon settings can hide either one. `/pf` always opens the planner even with both buttons hidden.
+- **Left-click** the minimap button to open or close the planner, **right-click** it to open or close the settings window, and **drag** it around the minimap's edge. Both buttons are shown by default; addon settings can hide either one. `/pf` always opens the planner even with both buttons hidden.
 - During a flight taken from a flight master's map, the floating button counts down the time left, using your own recorded time for that route or the bundled InFlight estimate. There's no countdown when neither exists, or after a `/reload` mid-flight.
 - The top of the map names the closest flight point in **your current zone or a directly connected neighboring zone**, ranked by straight-line map distance. It counts flight points you haven't discovered yet and marks them "(undiscovered)": talking to that flight master discovers it, so you can fly out on the same visit. This is the flight-point location name, not necessarily the NPC's personal name.
 - Departure selection is immediate and does not require walking-terrain data. It does not extend the search through multiple neighboring zones. If no flight master is in your zone or a connected one (for example on an island), or your zone is unknown, the closest flight point on the continent is used instead and labeled "outside connected zones". Opening a real flight master's map identifies that master as your departure immediately.
 - Only verified known destinations appear in the list. Unknown and unverified points stay on the map in **red** and cannot be selected; hover them to see their status in the bottom panel.
 - Hover a map pin or destination row for a native-style tooltip with its name, fare, and flight time. The bottom panel also shows its status, route, and timing source. Bundled flight connections provide an estimated route before visiting a flight master. A current recorded native route takes priority afterward.
-- To hide destination tooltips, open **Options → AddOns → Preflight Forever** (or `/pf options`) and uncheck **Show destination tooltips**. This setting is saved per character and applies immediately; bottom details and route lines remain visible.
+- To hide destination tooltips, open settings (`/pf options`, the planner's **Settings** button, or **Options → AddOns → Preflight Forever**) and uncheck **Show destination tooltips**. This setting is saved per character and applies immediately; bottom details and route lines remain visible.
 - Hover details and arrows clear when you leave the point, close the planner, or filter out the hovered destination. The floating button retains its help tooltip.
 - Click a known pin or destination row to queue a single destination. Selecting another replaces it. If you've shared the flight and anyone may have joined, Preflight asks who should change flights. The queue banner shows both the chosen departure and destination.
 - Visit the **queued departure flight master**. Opening another flight master's map keeps the queue intact.
@@ -36,7 +36,7 @@ Bundled flight-route data matches client build **1.60.1.71091**. After upgrading
 | Command | Action |
 | --- | --- |
 | `/preflight` or `/pf` | Toggle the planner |
-| `/pf options` | Open addon settings |
+| `/pf options` | Open the settings window |
 | `/pf clear` | Clear the queued destination |
 | `/pf auto` | Toggle automatic departure |
 | `/pf reset` | Reset layout, scales, button visibility, and positions |
@@ -51,7 +51,7 @@ Everyone uses the sender's exact departure and destination. Members in the fligh
 
 Once accepted, the green pin and route preview use the **Party departure** in both eligible zones, even if another master is closer to the recipient. When you visit the shared master, Preflight checks the live route and fare and respects your Auto-depart setting and Shift override.
 
-**Before your first flight-master visit on a continent**, version 0.7.3 or later can accept a party invitation for an unverified destination. The sender sees **Queued (unverified)**. Accepting alone never unlocks a red pin. If WoW already reports it as undiscovered, the invitation is skipped. That queue awaits verification even after visiting a different master and reloading. Only the queued master can verify the route for sharing or departure. If that master marks the destination unreachable, or its flight map doesn't list it at all, Preflight clears the queue and the sender sees **Not offered**.
+**Before your first flight-master visit on a continent**, version 0.7.3 or later can accept a party invitation for an unverified destination. The sender sees **Accepted (checking route)**. Accepting alone never unlocks a red pin. If WoW already reports it as undiscovered, the invitation is skipped. That queue awaits verification even after visiting a different master and reloading. Only the queued master can verify the route for sharing or departure. If that master marks the destination unreachable, or its flight map doesn't list it at all, Preflight clears the queue and the sender sees **Not offered**.
 
 - **Accept** queues this one flight. **Decline** dismisses the invitation.
 - **Trust for Party** also accepts future requests from that player until either of you leaves the party or you reload or log out.
@@ -64,7 +64,7 @@ If you can't join, Preflight tells you why in chat, for example because you're i
 | Status | Meaning |
 | --- | --- |
 | **Deciding** | The invitation is open on their screen. |
-| **Accepted** / **Queued (unverified)** | The flight is queued. Unverified flights still need the flight master's confirmation. |
+| **Accepted** / **Accepted (checking route)** | The flight is queued. A route check means the flight master still has to confirm it when they arrive. |
 | **Already queued** | They already have this exact flight. |
 | **Declined** / **Requests off** | They declined, or turned party requests off. |
 | **Out of zone** | They aren't in a zone that can join. |
@@ -75,6 +75,8 @@ If you can't join, Preflight tells you why in chat, for example because you're i
 | **Not offered** | The queued master didn't offer the unverified flight, so it was cleared. |
 | **Left party** | They left before the flight was settled. |
 | **No response** | No reply within 30 seconds. They may lack the addon or a compatible version. |
+
+The panel closes itself 10 seconds after everyone has a final answer, including a finished route check, and as soon as you take off. You can close it sooner with its X. Closing it never affects your ability to clear the flight for everyone who joined.
 
 **Canceling a shared flight requires 0.7.1 or later on both sides.** If you shared the flight, **Clear queue**, right-clicking the floating button, and `/pf clear` all withdraw invitations and clear that flight for party members who accepted it. This works after the 30-second reply window and after a UI reload. Members must still be in your group and online to receive the cancellation.
 
@@ -98,20 +100,24 @@ If you accepted a flight and either you or the sender leaves the party, Prefligh
 
 ## Display size and ElvUI
 
-The default planner is **900×740 physical screen pixels at 100% addon scale**. Preflight's own scale is independent of WoW's or ElvUI's UI scale: changing those settings does not make the planner unexpectedly tiny, and changing Preflight's scale does not alter their settings or any CVars.
+The default planner is **900×740 physical screen pixels at 100% planner scale**. Preflight's own scales are independent of WoW's or ElvUI's UI scale: changing those settings does not make the planner unexpectedly tiny, and changing Preflight's scales does not alter their settings or any CVars.
 
-Open **Options → AddOns → Preflight Forever**, click the planner's **Settings** button, right-click its minimap button, or use `/pf options`.
+Settings are in two places with the same controls:
+
+- **The settings window.** Click the planner's **Settings** button, right-click the minimap button, or type `/pf options`. Drag it by its edge; it remembers where you put it. One **Escape** closes it.
+- **WoW's own settings.** Open **Options → AddOns → Preflight Forever**. When you close it, WoW returns to the game menu first, so it takes two Escapes.
 
 | Setting | Behavior |
 | --- | --- |
-| **Addon UI scale** | 75–200%, applying to the planner and floating button; 100% uses a consistent physical on-screen size. |
-| **Text size** | 100–150%, enlarging planner text independently of the window's layout size. Rows and footer space adjust with it. |
+| **Planner scale** | 75–200%, applying to the planner and party flight windows; 100% uses a consistent physical on-screen size. |
+| **Planner text size** | 100–150%, enlarging planner text independently of the window's layout size. Rows and footer space adjust with it. |
+| **Floating button scale** | 75–200%, applying only to the floating gryphon button. On upgrading from 0.7.5 or earlier it starts at your previous addon scale, so the button keeps its size. |
 | **Show floating button** / **Show minimap button** | Choose either launcher or both. The minimap button follows your minimap's size and scale, like other minimap buttons. |
-| **Reset layout** | Restore default size, scale, text size, launcher visibility, and positions. Queued flights, discoveries, recorded timings, tooltip preference, and automatic-departure preference are preserved. |
+| **Reset layout** | Restore default sizes, both scales, text size, launcher visibility, and positions, including the settings window's. Queued flights, discoveries, recorded timings, tooltip preference, and automatic-departure preference are preserved. |
 
 Resizing allocates space to the map and scrollable destination list while retaining your text-size preference. Pins and routes scale with the map. The planner refits after resolution or UI-scale changes. If the screen cannot hold even the minimum layout at your requested scale, settings show the temporary screen-fit limit; the requested scale stays saved and is restored when space permits.
 
-The native hover tooltip remains controlled by the game's normal tooltip settings and any ElvUI tooltip customization. Preflight's scale and text-size controls do not resize the shared game tooltip or WoW's settings window. Display preferences are saved separately for each character.
+The native hover tooltip remains controlled by the game's normal tooltip settings and any ElvUI tooltip customization. Preflight's scale and text-size controls do not resize the shared game tooltip, WoW's settings window, or Preflight's own settings window. Display preferences are saved separately for each character.
 
 ## What the preview can know
 

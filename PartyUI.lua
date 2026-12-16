@@ -9,7 +9,7 @@ local grey = { 0.72, 0.76, 0.82 }
 local green = { 0.4, 0.95, 0.55 }
 local orange = { 1, 0.6, 0.32 }
 local colors = {
-    queued = green, already = green, pending = gold, unverified = gold, waiting = grey,
+    queued = green, already = green, unverified = green, pending = gold, waiting = grey,
     timeout = grey, left = grey, disabled = grey,
 }
 
@@ -198,8 +198,9 @@ local function createReport()
     for index = 1, 4 do
         local top = 84 + (index - 1) * 25
         frame.rows[index] = {
-            name = line(frame, 14, white, 20, top, 226, 22),
-            status = line(frame, 14, grey, 252, top, 178, 22, "RIGHT"),
+            name = line(frame, 14, white, 20, top, 190, 22),
+            -- Wide enough for "Accepted (checking route)" at 14 points.
+            status = line(frame, 14, grey, 216, top, 214, 22, "RIGHT"),
         }
     end
     return frame
