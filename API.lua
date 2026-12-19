@@ -42,7 +42,8 @@ end
 -- The build's retired IDs work across client languages and cached map names.
 local function ActiveTaxiID(value)
     local id = ID(value)
-    if id and not (ns.RetiredTaxiNodes and ns.RetiredTaxiNodes[id]) then return id end
+    if id and ns.RetiredTaxiNodes and ns.RetiredTaxiNodes[id] then return nil, true end
+    return id
 end
 
 local function Name(value)
@@ -443,8 +444,14 @@ function A.GetLive()
     local nodes, sourceID, seen, dropped = {}, nil, {}, false
     local rawNodes = C_TaxiMap and Call(C_TaxiMap.GetAllTaxiNodes, taxiMapID)
     if type(rawNodes) == "table" then
-        for _, raw in ipairs(rawNodes) do
-            local id, name = ActiveTaxiID(Field(raw, "nodeID")), Name(Field(raw, "name"))
+        -- ipairs stops at the first gap. Keep readable offers after a gap,
+        -- but never use a sparse or truncated list as evidence of absence.
+        local listed, last = 0, 0
+        for index, raw in pairs(rawNodes) do
+            local key = ID(index)
+            if key then listed, last = listed + 1, math.max(last, key) end
+            local id, retired = ActiveTaxiID(key and Field(raw, "nodeID"))
+            local name = Name(Field(raw, "name"))
             local slot, rawState = ID(Field(raw, "slotIndex")), Number(Field(raw, "state"))
             if id then
                 if seen[id] then return nil, "The flight map reported an ambiguous destination." end
@@ -462,10 +469,12 @@ function A.GetLive()
                 else
                     dropped = true
                 end
-            elseif id then
+            elseif not retired then
                 dropped = true
             end
         end
+        local expected = ID(Call(NumTaxiNodes))
+        if last ~= listed or (expected and listed < expected) then dropped = true end
     end
     -- Only a fully read native list can prove a destination is absent.
     -- Legacy slot matching may skip points it cannot identify.

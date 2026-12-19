@@ -14,6 +14,7 @@ local function test(name, run)
 end
 
 local function noop() end
+local secret = setmetatable({}, { __tostring = function() error("read a secret name") end })
 local function client(server, surname, guid, saved)
     local c = { surname = surname, guid = guid, frames = {}, takes = 0, ns = {}, context = {
         inCombat = false, onTaxi = false, dead = false, money = 5000,
@@ -44,6 +45,12 @@ local function client(server, surname, guid, saved)
         return c[id]
     end
     local function name(id)
+        if id == "party1" then
+            if c.hidePeerName == "blocked" then error("name lookup unavailable") end
+            if c.hidePeerName == "missing" then return nil end
+            if c.hidePeerName == "secret" then return secret, secret end
+            if c.hidePeerName == "surname" then return "Robin", secret end
+        end
         if unit(id) then return "Robin", unit(id).surname end
     end
     local function timestamp() return 1800000000 + math.floor(server.now) end
@@ -57,9 +64,14 @@ local function client(server, surname, guid, saved)
             for i = 1, 4 do if unit("party" .. i) then count = count + 1 end end
             return count
         end,
+        issecretvalue = function(value) return value == secret end,
         UnitNameUnmodified = name, UnitName = name,
         Ambiguate = function(sender) return (sender:gsub("%-Realm$", "")) end,
-        GetUnitName = function(id) if unit(id) then return "Robin " .. unit(id).surname end end,
+        GetUnitName = function(id)
+            local first, last = name(id)
+            if last == secret then return secret end
+            if first then return first .. " " .. last end
+        end,
         UnitGUID = function(id) return unit(id) and unit(id).guid end,
         UnitExists = function(id) return unit(id) ~= nil end,
         UnitIsGroupLeader = function(id) return unit(id) == server.leader end,
@@ -77,7 +89,13 @@ local function client(server, surname, guid, saved)
                 if c.sendError and (not c.failPrefix or body:sub(1, 2) == c.failPrefix) then return c.sendError end
                 -- WoW reports success even when a packet is lost in transit.
                 if c.dropSends or (c.dropMessage and c.dropMessage(body)) then return 0 end
-                table.insert(server.packets, { prefix, body, channel, "Robin " .. c.surname })
+                local packet = { prefix, body, channel, "Robin " .. c.surname, "", 0, 0, "", 0 }
+                if server.withGUID then
+                    -- CHAT_MSG_ADDON appends senderGUID in slot 10 on the new client.
+                    packet[10] = c.guid
+                    if c.hideSender then packet[4] = secret end
+                end
+                table.insert(server.packets, packet)
                 return 0
             end,
         },
@@ -855,11 +873,131 @@ test("realm-qualified party names retain their surname and match the full roster
     local s, a, b = party()
     a.ns.Queue(a.destination)
     a.ns.Party.Share()
+    equal(#s.packets[1], 9) -- 1.60.1 ends with instanceID.
     s.packets[1][4] = "Robin Green-Realm"
     s:deliver()
     equal(b.ns.Party.GetInvite().sender, "Robin Green")
     b:respond("accept")
     equal(s:status(), "queued")
+end)
+
+test("a secret sender name still lets the verified organizer invite, earn trust and clear", function()
+    local s, a, b = party()
+    s.withGUID, a.hideSender, b.hideSender = true, true, true
+    s:share()
+    equal(b.ns.Party.GetInvite().sender, "Robin Green")
+    b:respond("always")
+    equal(b.ns.Party.GetTrusted()[1].key, a.guid)
+    equal(b.ns.db.queue.partySender, a.guid)
+    equal(s:status(), "queued")
+    a.ns.Cancel()
+    s:deliver()
+    equal(b.ns.db.queue, nil)
+end)
+
+test("temporarily unreadable names do not mark a member left or remove invitations and trust", function()
+    for _, reason in ipairs({ "blocked", "missing", "secret", "surname" }) do
+        local s, a, b = party()
+        s.withGUID = true
+        s:share()
+        a.hidePeerName, b.hidePeerName = reason, reason
+        a:event("GROUP_ROSTER_UPDATE")
+        b:event("GROUP_ROSTER_UPDATE")
+        equal(s:status(), "pending")
+        b:respond("party")
+        a:event("GROUP_ROSTER_UPDATE")
+        b:event("GROUP_ROSTER_UPDATE")
+        equal(s:status(), "queued")
+        equal(b.ns.Party.GetTrusted()[1].key, a.guid)
+        equal(b.ns.db.queue.partySender, a.guid)
+        a.ns.Cancel()
+        s:deliver()
+        equal(b.ns.db.queue, nil)
+    end
+end)
+
+test("a GUID-only invitation, report and trust entry regain names when the roster refreshes", function()
+    for _, acceptFirst in ipairs({ false, true }) do
+        local s, a, b = party()
+        s.withGUID, a.hideSender, b.hideSender = true, true, true
+        a.hidePeerName, b.hidePeerName = "secret", "secret"
+        s:share()
+        equal(b.ns.Party.GetInvite().key, a.guid)
+        if acceptFirst then b:respond("party") end
+        a.hidePeerName, b.hidePeerName = nil, nil
+        a:event("GROUP_ROSTER_UPDATE")
+        b:event("GROUP_ROSTER_UPDATE")
+        equal(a.ns.Party.GetReport().rows[1].name, "Robin Blue")
+        if acceptFirst then
+            equal(b.ns.Party.GetTrusted()[1].name, "Robin Green")
+        else
+            equal(b.ns.Party.GetInvite().sender, "Robin Green")
+        end
+    end
+end)
+
+test("a legacy first name or temporary label cannot identify a member with a hidden surname", function()
+    local s, a, b = party()
+    a.hidePeerName, b.hidePeerName = "surname", "surname"
+    a.ns.Queue(a.destination)
+    a.ns.Party.Share()
+    local packet = table.remove(s.packets, 1)
+    local label = assert(a.ns.Party.GetReport().rows[1].name)
+    for _, name in ipairs({ "Robin", label, secret }) do
+        packet[4] = name
+        b:event("CHAT_MSG_ADDON", unpack(packet))
+        equal(b.ns.Party.GetInvite(), nil)
+    end
+    equal(s:status(), "waiting")
+end)
+
+local outsider = "Player-4400-00FFFFFF"
+test("a trusted name cannot override an invalid, self, outside or conflicting sender GUID", function()
+    local s, a, b, c = fullParty()
+    s.withGUID = true
+    b.ns.db.partyTrusted[a.guid] = "Robin Green"
+    a.ns.Queue(a.destination)
+    a.ns.Party.Share()
+    local packet = table.remove(s.packets, 1)
+    for _, guid in ipairs({ secret, "bad", outsider, b.guid, c.guid }) do
+        packet[10] = guid
+        b:event("CHAT_MSG_ADDON", unpack(packet))
+        equal(b.ns.Party.GetInvite(), nil)
+        equal(b.ns.db.queue, nil)
+    end
+    packet[10] = a.guid
+    b:event("CHAT_MSG_ADDON", unpack(packet))
+    equal(b.ns.db.queue.partySender, a.guid)
+end)
+
+test("an outside GUID cannot confirm, acknowledge or clear an accepted party flight by name", function()
+    local s, a, b = party()
+    s.withGUID = true
+    s:share()
+    b.ns.Party.Respond(b.ns.Party.GetInvite().token, "accept")
+    local accepted = assert(b.ns.db.queue)
+    local reply = table.remove(s.packets, 1)
+    reply[10] = outsider
+    a:event("CHAT_MSG_ADDON", unpack(reply))
+    equal(s:status(), "pending")
+    reply[10] = b.guid
+    a:event("CHAT_MSG_ADDON", unpack(reply))
+    equal(s:status(), "queued")
+    local ack = table.remove(s.packets, 1)
+    ack[10] = outsider
+    b:event("CHAT_MSG_ADDON", unpack(ack))
+    b.sent = {}
+    s:advance(2)
+    equal(b.sent[1], reply[2]) -- Only the organizer's receipt stops retries.
+    a.ns.Cancel()
+    for _, packet in ipairs(s.packets) do
+        packet[10] = outsider
+        b:event("CHAT_MSG_ADDON", unpack(packet))
+        packet[10] = a.guid
+    end
+    equal(b.ns.db.queue, accepted)
+    s:deliver()
+    equal(b.ns.db.queue, nil)
 end)
 
 test("declines reach the sender without replacing a queue or granting trust", function()
@@ -1742,6 +1880,26 @@ test("a partly unreadable flight map never counts as leaving out the destination
     openDarkshire(s, b, 1)
     equal(b.takes, 0)
     equal(b.ns.db.queue.pendingVerification, true)
+end)
+
+test("a hidden destination ID keeps the party flight pending until a readable visit", function()
+    local s, _, b = stranglethornParty()
+    s.withGUID = true
+    s:share()
+    b:respond("accept")
+    b.taxiNodes[3].nodeID = secret
+    openDarkshire(s, b, 1)
+    equal(b.takes, 0)
+    equal(b.ns.db.queue.pendingVerification, true)
+    equal(s:status(), "unverified")
+    b:event("TAXIMAP_CLOSED")
+    b.taxiNodes[3].nodeID = 2
+    openDarkshire(s, b, 1)
+    s:advance(1)
+    equal(b.takes, 1)
+    equal(b.lastSlot, 3)
+    equal(b.ns.db.queue, nil)
+    equal(s:status(), "queued")
 end)
 
 test("a roster that loads seconds after login keeps both sides of the shared flight", function()

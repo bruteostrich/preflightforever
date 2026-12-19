@@ -713,6 +713,46 @@ test("only a fully read native flight map is marked complete", function()
     equal(legacy and legacy.complete, false)
 end)
 
+test("unreadable native IDs cannot prove a pending destination is absent", function()
+    local function check()
+        local snapshot = assert(A.GetLive())
+        equal(snapshot.sourceID, 1)
+        equal(find(snapshot.nodes, 2), nil)
+        equal(snapshot.complete, false)
+    end
+    live[2].nodeID = nil
+    check()
+    for _, value in ipairs({ secret, 0, -1, 1.5, math.huge, 0 / 0, "2", false }) do
+        live[2].nodeID = value
+        check()
+    end
+    live[2] = secret
+    check()
+    live[2] = setmetatable({}, { __index = function() error("unreadable") end })
+    check()
+end)
+
+test("a sparse native map retains later explicit offers without proving absence", function()
+    NumTaxiNodes = nil
+    live[3], live[2] = live[2], nil
+    local snapshot = assert(A.GetLive())
+    equal(snapshot.complete, false)
+    equal(find(snapshot.nodes, 2).state, "REACHABLE")
+    kinds[2] = "DISTANT"
+    snapshot = assert(A.GetLive())
+    equal(snapshot.complete, false)
+    equal(find(snapshot.nodes, 2).state, "UNREACHABLE")
+end)
+
+test("a native list shorter than the live slot count is incomplete", function()
+    live[2] = nil
+    equal(assert(A.GetLive()).complete, false)
+    names[2] = nil
+    equal(assert(A.GetLive()).complete, true)
+    NumTaxiNodes = nil
+    equal(assert(A.GetLive()).complete, true)
+end)
+
 test("zone names come from the client map and never from invalid IDs", function()
     equal(A.MapName(1421), "Zone")
     equal(A.MapName(9999), nil)

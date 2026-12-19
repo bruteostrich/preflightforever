@@ -10,13 +10,13 @@ The LibQuestDB terrain mesh bundled in version 0.5.0 is no longer shipped.
 
 Preflight Forever bundled flight connections
 
-Source: Blizzard WoW Forever client tables, build 1.60.1.71091.
+Source: Blizzard WoW Forever PTR client tables, build 1.60.2.71567.
 Game data copyright Blizzard Entertainment. Public CSV exports via wago.tools:
-https://wago.tools/db2/TaxiNodes/csv?build=1.60.1.71091
-https://wago.tools/db2/TaxiPath/csv?build=1.60.1.71091
-https://wago.tools/db2/TaxiPathNode/csv?build=1.60.1.71091
-Retrieved: 2026-11-25. Source SHA256 hashes are embedded in RoutesData.lua
-and recorded with the CSVs in research/sources/1.60.1.71091/manifest.json.
+https://wago.tools/db2/TaxiNodes/csv?build=1.60.2.71567
+https://wago.tools/db2/TaxiPath/csv?build=1.60.2.71567
+https://wago.tools/db2/TaxiPathNode/csv?build=1.60.2.71567
+Retrieved: 2026-12-19. Source SHA256 hashes are embedded in RoutesData.lua
+and recorded with the CSVs in research/sources/1.60.2.71567/manifest.json.
 Generated independently by scripts/ImportTaxiData.cjs from that single build.
 
 286 ordinary directed links retain native path IDs and base costs separately

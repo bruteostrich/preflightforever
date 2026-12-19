@@ -1,6 +1,6 @@
 # Preflight Forever
 
-A standalone flight planner for **World of Warcraft: Forever 1.60.1** (interface **16001**).
+A standalone flight planner for **World of Warcraft: Forever 1.60.1 and 1.60.2** (interfaces **16001** and **16002**).
 
 Click the minimap or floating gryphon button (a wind rider for Horde) anywhere outdoors to see the native flight-master parchment map and your departure: the closest faction-compatible flight point in your zone or a directly connected one. Hover a known destination for route arrows, a compact tooltip, and details at the bottom of the planner; click its pin or name to queue a flight. When you visit the selected flight master and open its taxi map, Preflight Forever checks the live destination, route, and fare, then starts the flight. A single, unambiguous flight-service gossip option is selected automatically when automatic departure is enabled.
 
@@ -13,7 +13,7 @@ Install with the CurseForge app, or manually:
 3. Check that the resulting path is `_forever_/Interface/AddOns/PreflightForever/PreflightForever.toc` (no extra nested `PreflightForever` directory).
 4. Start WoW and enable **Preflight Forever** in AddOns.
 
-Bundled flight-route data matches client build **1.60.1.71091**. After upgrading, type `/reload` to load the updated files. If the update is not detected, restart the game. Your saved character settings and learned flight points remain intact.
+Bundled flight-route data has been checked against **1.60.2 PTR build 71567**. After upgrading, type `/reload` to load the updated files. If the update is not detected, restart the game. Your saved character settings and learned flight points remain intact.
 
 ## Use
 
@@ -51,7 +51,9 @@ Everyone uses the sender's exact departure and destination. Members in the fligh
 
 Once accepted, the green pin and route preview use the **Party departure** in both eligible zones, even if another master is closer to the recipient. When you visit the shared master, Preflight checks the live route and fare and respects your Auto-depart setting and Shift override.
 
-**Before your first flight-master visit on a continent**, version 0.7.3 or later can accept a party invitation for an unverified destination. The sender sees **Accepted (checking route)**. Accepting alone never unlocks a red pin. If WoW already reports it as undiscovered, the invitation is skipped. That queue awaits verification even after visiting a different master and reloading. Only the queued master can verify the route for sharing or departure. If that master marks the destination unreachable, or its flight map doesn't list it at all, Preflight clears the queue and the sender sees **Not offered**.
+**Before your first flight-master visit on a continent**, version 0.7.3 or later can accept a party invitation for an unverified destination. The sender sees **Accepted (checking route)**. Accepting alone never unlocks a red pin. If WoW already reports it as undiscovered, the invitation is skipped. That queue awaits verification even after visiting a different master and reloading. Only the queued master can verify the route for sharing or departure. If that master marks the destination unreachable or omits it from a complete flight map, Preflight clears the queue and the sender sees **Not offered**. If the map is incomplete and the destination is missing, the flight stays queued. Reopen the map at that master to check again.
+
+On 1.60.2, Preflight uses the sender's character ID from WoW to identify a party member even when their name is hidden. On 1.60.1, messages require a unique full name. A temporary name change to **Party member 1**, for example, preserves the player's invitation and trust while their character ID remains in the group.
 
 - **Accept** queues this one flight. **Decline** dismisses the invitation.
 - **Trust for Party** also accepts future requests from that player until either of you leaves the party or you reload or log out.
@@ -77,7 +79,7 @@ If you can't join, Preflight tells you why in chat, for example because you're i
 | **Left party** | They left before the flight was settled. |
 | **No response** | No reply within 30 seconds. They may lack the addon or a compatible version. |
 
-With 0.7.7 on both sides, the sender confirms receipt of each acceptance and route result. Preflight retries missing updates up to three times. A retry only sends the status. Re-sharing the same flight keeps **Accepted (checking route)** visible for members awaiting verification, including after a visit to a different flight master.
+With 0.7.7 or later on both sides, the sender confirms receipt of each acceptance and route result. Preflight retries missing updates up to three times. A retry only sends the status. Re-sharing the same flight keeps **Accepted (checking route)** visible for members awaiting verification, including after a visit to a different flight master.
 
 The panel closes 10 seconds after the last change once everyone has a final answer, or immediately when you take off. If a route result is still missing after two minutes, **Accepted (no update)** lets the panel close. A late result then appears in chat. You can close the panel sooner with its X. Closing it never affects your ability to clear the flight for everyone who joined.
 
@@ -130,7 +132,7 @@ When you open a flight master's normal map, Preflight records that master and ea
 
 Preflight also accepts confirmed **Forever Dungeon Journal** version-2 records when a full name matches one flight point on the current continent. On upgrade, saved visits and reachable destinations can restore discoveries that an older version marked unknown.
 
-Hover arrows first use the ordered route hops returned by the native taxi API, saved for that departure master. Otherwise they use **286 bundled directed ordinary flight connections** from the installed Forever build, **1.60.1.71091**, restricted to verified known points. A direct connection takes priority; if none exists, the preview searches for the shortest flown-distance connection through intermediate points. These previews remain labeled **Estimated route** because the game's exact multi-hop selection rules are not publicly documented for Forever. If the graph cannot connect the endpoints, no line is invented. Estimated routes never become native observations. Route availability and fare are always rechecked against the NPC's live map before departure.
+Hover arrows first use the ordered route hops returned by the native taxi API, saved for that departure master. Otherwise they use **286 bundled directed ordinary flight connections** from Forever **1.60.2.71567**, restricted to verified known points. A direct connection takes priority. If none exists, the preview searches for the shortest flown-distance connection through intermediate points. These previews remain labeled **Estimated route** because the game's exact multi-hop selection rules are not publicly documented for Forever. If the graph cannot connect the endpoints, no line is invented. Estimated routes never become native observations. Route availability and fare are always rechecked against the NPC's live map before departure.
 
 Recorded routes are tied to the known flight points and client build present when captured. If either changes, Preflight Forever prefers a fresh estimate until you revisit that departure master. When no estimate is available, an older usable record is labeled **Previously recorded**. Your measured time remains associated with its exact stop sequence. Each native visit also compares the bundled preview against the actual hop sequence; `/pf debug` reports matching, differing, and unavailable estimates. These comparisons measure observed cases, not accuracy across every possible route.
 
@@ -146,7 +148,7 @@ Preflight Forever validates the current source, destination ID, reachability, sl
 
 ## Route research and accuracy
 
-The connection data now comes from the Forever [TaxiNodes](https://wago.tools/db2/TaxiNodes/csv?build=1.60.1.71091), [TaxiPath](https://wago.tools/db2/TaxiPath/csv?build=1.60.1.71091), and [TaxiPathNode](https://wago.tools/db2/TaxiPathNode/csv?build=1.60.1.71091) tables for build **1.60.1.71091**, rather than a Classic baseline with Forever additions. The graph preserves direction: a connection from A to B does not imply the reverse connection. The ordinary-flight graph excludes the two class-only Nighthaven services; they still exist in the game. Regeneration changed 22 flown-distance weights compared with the previous bundled data. Data attribution is recorded in `THIRD_PARTY_NOTICES.txt` in the addon folder.
+The connection data comes from the Forever [TaxiNodes](https://wago.tools/db2/TaxiNodes/csv?build=1.60.2.71567), [TaxiPath](https://wago.tools/db2/TaxiPath/csv?build=1.60.2.71567), and [TaxiPathNode](https://wago.tools/db2/TaxiPathNode/csv?build=1.60.2.71567) tables for PTR build **1.60.2.71567**. The graph tracks each direction separately and excludes the two class-only Nighthaven services. The ordinary flight connections, base fares, and flown distances match build **1.60.1.71091**. Data attribution is recorded in `THIRD_PARTY_NOTICES.txt` in the addon folder.
 
 Direct-flight priority is supported by two independent client-research sources: [ClassicAPI's reconstruction of vanilla flight selection](https://github.com/brues-code/ClassicAPI/blob/master/src/taxi/Map.cpp#L410) and [TrinityCore's taxi routing implementation](https://github.com/TrinityCore/TrinityCore/blob/master/src/server/game/Entities/Taxi/TaxiPathGraph.cpp#L198). Both choose an available direct connection before searching through intermediate points. These are historical reverse-engineering and emulator sources, not Blizzard's published Forever routing algorithm. Multi-hop weighting differs between client generations, so the preview's distance search remains an estimate; it does not assume the cheapest fare or fewest stops reproduces the game.
 

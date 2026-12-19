@@ -11,9 +11,14 @@ for (const dir of ['.', 'tests']) {
     console.log(`Lua 5.1 syntax OK: ${dir}/${name}`);
   }
 }
+const toc = fs.readFileSync('PreflightForever.toc', 'utf8');
+const interfaces = toc.match(/^## Interface: (.+)$/m)?.[1].trim().split(/\s*,\s*/);
+if (!interfaces?.includes('16001') || !interfaces.includes('16002')) {
+  throw new Error('PreflightForever.toc must support both Forever 1.60.1 and 1.60.2.');
+}
 // A release must carry one version everywhere: TOC, Lua, package.json and the newest changelog section.
 const versions = {
-  'PreflightForever.toc': fs.readFileSync('PreflightForever.toc', 'utf8').match(/^## Version: (.+)$/m)?.[1].trim(),
+  'PreflightForever.toc': toc.match(/^## Version: (.+)$/m)?.[1].trim(),
   'Main.lua ns.version': fs.readFileSync('Main.lua', 'utf8').match(/^ns\.version = "([^"]+)"/m)?.[1],
   'package.json': JSON.parse(fs.readFileSync('package.json', 'utf8')).version,
   'CHANGELOG.md': fs.readFileSync('CHANGELOG.md', 'utf8').match(/^## (\S+)/m)?.[1],

@@ -57,7 +57,9 @@ After the first automatic build, check the file's game version on the CurseForge
 
 ## Route data
 
-The reproducible importer is `scripts/ImportTaxiData.cjs`, and the source manifest is `research/sources/1.60.1.71091/manifest.json`. The Polestar license text that applied to the 0.3.0–0.3.1 route data is kept for reference in `research/licenses/LICENSE-ROUTES-Polestar.txt`.
+Run `node scripts/ImportTaxiData.cjs` to verify the three source tables against `research/sources/1.60.2.71567/manifest.json` and regenerate `RoutesData.lua`. The PTR update changed geometry only for paths 293 and 11616. Both fall outside the ordinary flight graph, so the 65 points, 286 directed connections, path IDs, base fares, and rounded distances match 1.60.1.71091.
+
+The Polestar license text that applied to the 0.3.0–0.3.1 route data is kept for reference in `research/licenses/LICENSE-ROUTES-Polestar.txt`.
 
 ## Art
 

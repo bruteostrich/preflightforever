@@ -53,8 +53,14 @@ local function syncOptions()
     if ns.Options then ns.Options.Sync() end
 end
 
+local function secret(value)
+    if type(issecretvalue) ~= "function" then return false end
+    local ok, restricted = pcall(issecretvalue, value)
+    return not ok or restricted
+end
+
 local function readable(value)
-    if issecretvalue and issecretvalue(value) then return nil end
+    if secret(value) then return nil end
     return value
 end
 
@@ -87,39 +93,66 @@ local function groupUnits()
     return units, kind
 end
 
--- In Forever the second result is the surname. A shared first name never
--- establishes identity. Use only the roster's GUID for saved trust.
+-- Forever returns the surname separately. A first name alone can't
+-- identify a sender when multiple members share it.
+local function fullName(unit)
+    local ok, first, last = pcall(UnitNameUnmodified or UnitName, unit)
+    if not ok or secret(first) or secret(last) then return end
+    if type(first) ~= "string" or first == "" then return end
+    if type(last) == "string" and last ~= "" then return first .. " " .. last end
+    if first:find(" ", 1, true) then return first end
+end
+
+-- A restricted name doesn't mean the member has left. Keep membership
+-- and trust keyed by GUID. A temporary label is only for display.
 local function roster()
     local members = {}
     local own = readable(UnitGUID("player"))
-    for _, unit in ipairs(groupUnits()) do
+    if type(own) ~= "string" or own == "" then return members end
+    local units, kind = groupUnits()
+    for i, unit in ipairs(units) do
         local key = readable(UnitGUID(unit))
         if type(key) == "string" and key ~= "" and key ~= own then
-            local first, last = (UnitNameUnmodified or UnitName)(unit)
-            first, last = readable(first), readable(last)
-            if type(first) == "string" and first ~= "" then
-                local name = first
-                if type(last) == "string" and last ~= "" then name = name .. " " .. last end
-                members[key] = { key = key, name = name, unit = unit }
-            end
+            local name = fullName(unit)
+            members[key] = { key = key, unit = unit, fullName = name,
+                name = name or (kind == "RAID" and "Raid member " or "Party member ") .. i }
         end
     end
     return members
 end
 
-local function partySender(sender)
-    local match
-    -- Some chat clients append a realm. Keep the full character name even
-    -- when normalizing the realm, since first names alone are ambiguous.
+local function partySender(sender, senderGUID)
+    -- 1.60.2 adds a server-supplied GUID. Never fall back to a matching
+    -- name if that GUID is restricted, outside our group, or our own.
+    if secret(senderGUID) or (senderGUID ~= nil and type(senderGUID) ~= "string") then return end
+    local members = roster()
+    local identified = members[senderGUID]
+    if senderGUID ~= nil and not identified then return end
+    sender = readable(sender)
+    if sender == nil or sender == "" then return identified end
+    if type(sender) ~= "string" then return end
+
+    -- Earlier clients require a unique full-name match. On newer clients
+    -- check for conflicting visible names before accepting the GUID.
     local normalized = Ambiguate and readable(Ambiguate(sender, "none"))
-    for _, member in pairs(roster()) do
-        if sender == member.name or sender == member.name:gsub(" ", "-")
-            or (normalized == member.name and member.name:find(" ", 1, true)) then
-            if match then return nil end
+    local function matches(name)
+        return name and (sender == name or sender == name:gsub(" ", "-") or normalized == name)
+    end
+    if identified and identified.fullName then
+        if matches(identified.fullName) then return identified end
+        return
+    end
+    -- Our own messages are echoed to us. A namesake must not inherit
+    -- that identity on a client that supplies only the sender's name.
+    if matches(fullName("player")) then return end
+    local match
+    for _, member in pairs(members) do
+        if matches(member.fullName) then
+            if identified or match then return end
             match = member
         end
     end
-    return match
+    return identified or match
 end
 
 function Party.GetTrusted()
@@ -804,11 +837,11 @@ local function updateAccepted(member, share, action)
     end
 end
 
-local function onMessage(tag, message, channel, sender)
+local function onMessage(tag, message, channel, sender, ...)
     channel = readable(channel)
     if readable(tag) ~= prefix or (channel ~= "PARTY" and channel ~= "RAID") or type(readable(message)) ~= "string"
-        or #message > 96 or type(readable(sender)) ~= "string" then return end
-    local member = partySender(sender)
+        or #message > 96 then return end
+    local member = partySender(sender, select(6, ...)) -- CHAT_MSG_ADDON argument 10
     if not member then return end
     local target, original = message:match("^A:([^:]+):(.+)$")
     if target then receipt(member, target, original); return end
@@ -902,12 +935,25 @@ local function rosterChanged(left)
     for key in pairs(sessionTrust) do
         if not members[key] then sessionTrust[key] = nil end
     end
-    if invite and not members[invite.key] then invite = nil end
+    -- Replace temporary labels as soon as the client exposes names again.
+    for key, member in pairs(members) do
+        if member.fullName then
+            if sessionTrust[key] then sessionTrust[key] = member.fullName end
+            if ns.db.partyTrusted[key] then ns.db.partyTrusted[key] = member.fullName end
+        end
+    end
+    if invite then
+        local member = members[invite.key]
+        if member then invite.sender = member.name else invite = nil end
+    end
     if left or not Party.InGroup() then
         report = nil
     elseif report then
         for _, row in ipairs(report.rows) do
-            if not members[row.key] and (awaiting(row) or row.code == "queued" or row.code == "unverified") then
+            local member = members[row.key]
+            if member then
+                row.name = member.name
+            elseif awaiting(row) or row.code == "queued" or row.code == "unverified" then
                 setStatus(row, "left", "Left party")
             end
         end

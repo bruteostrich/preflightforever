@@ -21,8 +21,8 @@ local function fixture(ids)
     return preview
 end
 
-test("bundled graph contains the installed Forever build's 286 ordinary directed links", function()
-    equal(ns.RouteDataBuild, "1.60.1.71091")
+test("bundled graph contains the Forever 1.60.2 PTR build's 286 ordinary directed links", function()
+    equal(ns.RouteDataBuild, "1.60.2.71567")
     equal(ns.RouteDataNodeCount, 65)
     equal(#ns.RouteEdges, 286 * 3)
     local seen = {}

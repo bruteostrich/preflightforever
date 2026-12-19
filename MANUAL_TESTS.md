@@ -2,6 +2,15 @@
 
 These checks require the actual Forever client. They are not claimed as completed by the mocked test suite.
 
+## 0.7.8 client compatibility
+
+- Load the same package on 1.60.1 and 1.60.2 PTR. Check that the addon loads with outdated addons disabled, `/pf debug` reports 0.7.8, and the character retains learned points and preferences.
+- On each client, use two party members with the same first name and different surnames. Send an invitation, accept it with **Trust for Party**, then clear it from the sender. Verify the correct member's response and queue each time. Repeat after a roster refresh, with one member on 0.7.7 if possible.
+- On the PTR, if a name becomes unavailable while grouped, verify the pending invitation and status survive, the name returns after a roster refresh, and the organizer's **Clear queue** still works. Confirm that actually leaving the group ends party trust.
+- At the shared departure, if the map loads only partly, confirm that a missing destination stays pending. Reopen the map and confirm that an available flight departs once, while a definite refusal shows **Not offered**. Check that fare and route previews still agree with the native map on both clients.
+
+## General checks
+
 1. Install the ZIP in `_forever_/Interface/AddOns`, start the client, and enable Preflight Forever. Run `/console scriptErrors 1` to make any Lua errors visible.
 2. Outdoors before visiting a flight master, open `/pf`. With existing schema-2 Dungeon Journal records, only those confirmed points should be selectable; unsupported remote positives stay red/unverified, even if the API reports every point known. Without either journal or native records, the known list should remain empty with synchronization guidance. Confirm the named source is the closest faction-compatible point, known or not, and that an undiscovered one is labeled "(undiscovered)". Queue a known destination from an undiscovered closest point, then talk to that flight master: it should be discovered and the queued flight should depart. Check Eastern Kingdoms and Kalimdor, both factions, and neutral points. Opposing-faction points must not appear. Upgrade a 0.2.2 save containing false-positive learned entries; those must not restore an unverified queue or unlock points.
 3. Compare departures using current-zone and direct-neighbor eligibility, then straight-line map distance. At Badlands 18,74 on Alliance, expect Thorium Point at about 1,471 yards of map distance; Morgan's Vigil must be excluded because Burning Steppes is not a direct neighbor. A closer flight master in an eligible neighboring zone should beat a farther one in the current zone. Check zone boundaries, city entrances and submaps. The distance must be labeled map distance, not walking distance. If pins appear displaced, capture the map name, zone, `/dump GetBuildInfo()`, and `/dump C_Map.GetBestMapForUnit("player")`.

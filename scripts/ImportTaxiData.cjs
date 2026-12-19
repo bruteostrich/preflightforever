@@ -7,8 +7,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const root = path.resolve(__dirname, '..');
-const build = process.argv[2] || '1.60.1.71091';
-if (!/^1\.60\.\d+\.\d+$/.test(build)) throw new Error('Expected a WoW Forever build such as 1.60.1.71091.');
+const build = process.argv[2] || '1.60.2.71567';
+if (!/^1\.60\.\d+\.\d+$/.test(build)) throw new Error('Expected a WoW Forever build such as 1.60.2.71567.');
 const source = path.join(root, 'research', 'sources', build);
 const manifest = JSON.parse(fs.readFileSync(path.join(source, 'manifest.json'), 'utf8'));
 if (manifest.build !== build || !/^\d{4}-\d{2}-\d{2}$/.test(manifest.retrieved)) throw new Error('Missing source build/retrieval provenance.');

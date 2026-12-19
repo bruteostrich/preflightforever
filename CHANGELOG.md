@@ -1,5 +1,16 @@
 # Preflight Forever changelog
 
+## 0.7.8
+
+### Ready for the Forever 1.60.2 update
+
+The same download supports **1.60.1** and the **1.60.2 PTR**. Your learned flight points, timings, and settings carry over.
+
+- **More reliable party messages.** On 1.60.2, Preflight uses the character ID supplied by WoW to match invitations, replies, and cancellations to the right group member. On 1.60.1, it still matches full names.
+- **A missing name no longer means “Left party.”** If WoW temporarily hides a name, Preflight keeps the invitation, response, and party trust while the character is still on the roster. The name returns when the roster refreshes.
+- **An incomplete map won't cancel your flight.** If the flight master returns only part of the destination list, an unverified party flight stays queued until the route can be checked. Reopen the flight map to try again. A confirmed refusal still clears the queue and tells the sender **Not offered**.
+- **Flight routes checked against PTR build 71567.** All 65 ordinary flight points and 286 connections (counting each direction separately) match the previous release. Base fares and flight distances are unchanged.
+
 ## 0.7.7
 
 ### More reliable party flight responses
