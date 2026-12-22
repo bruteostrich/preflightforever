@@ -131,6 +131,19 @@ function Launcher.Init()
     button.icon:SetSize(22, 22)
     button.icon:SetPoint("CENTER")
     button.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    -- The tracking ring doesn't clip the square artwork underneath it.
+    -- Share one circular cutout so the larger backdrop can't peek past the icon.
+    local circle = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+    if button.CreateMaskTexture and button.icon.AddMaskTexture then
+        local mask = button:CreateMaskTexture()
+        mask:SetAllPoints(button.icon)
+        mask:SetTexture(circle, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        button.icon:AddMaskTexture(mask)
+        background:AddMaskTexture(mask)
+    elseif button.icon.SetMask then
+        button.icon:SetMask(circle)
+        background:SetMask(circle)
+    end
     local border = button:CreateTexture(nil, "OVERLAY")
     border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
     border:SetSize(54, 54)

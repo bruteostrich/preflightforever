@@ -670,11 +670,9 @@ local function resolve(request)
 end
 
 local function estimate(request, preview)
-    local route = ns.Model.GetRoute(ns.db, request.mapID, request.sourceID, request.destinationID)
-    local seconds = route and route.duration
-    if not seconds and ns.Timings then
-        seconds = ns.Timings.Lookup(preview.faction, request.mapID, request.sourceID, request.destinationID, route)
-    end
+    if not ns.Timings then return end
+    -- Match this recipient's planner, including any new connections they know.
+    local _, seconds = ns.Timings.Preview(ns.db, preview, request.sourceID, request.destinationID)
     if seconds then
         local speed = ns.API.GetFlightSpeedFactor and ns.API.GetFlightSpeedFactor() or 1
         return math.ceil(seconds / speed)

@@ -86,6 +86,7 @@ local function harness(options)
     }
     assert(loadfile("Model.lua"))("PreflightForever", ns)
     if options.tracker then
+        assert(loadfile("Timings.lua"))("PreflightForever", ns)
         GetTime = function() return h.now end
         hooksecurefunc = function(name, callback)
             equal(name, "TakeTaxiNode")

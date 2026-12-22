@@ -15,7 +15,7 @@ end
 
 local function harness(options)
     options = options or {}
-    local h = { frames = {}, opened = 0, optionsOpened = 0, faction = 2, shape = options.shape or "ROUND",
+    local h = { frames = {}, layers = {}, masks = {}, opened = 0, optionsOpened = 0, faction = 2, shape = options.shape or "ROUND",
         physicalHeight = 1080, cursorX = 0, cursorY = 0 }
     local methods = {}
     function methods:SetSize(w, v) self.width, self.height = w, v end
@@ -31,7 +31,10 @@ local function harness(options)
     function methods:RegisterForClicks(...) self.clicks = { ... } end
     function methods:RegisterForDrag(...) self.dragButtons = { ... } end
     function methods:SetHighlightTexture(value) self.highlight = value end
-    function methods:SetTexture(value) self.texture = value end
+    function methods:SetTexture(value, wrapX, wrapY) self.texture, self.wrapX, self.wrapY = value, wrapX, wrapY end
+    function methods:SetAllPoints(region) self.allPoints = region end
+    function methods:AddMaskTexture(mask) self.mask = mask end
+    function methods:SetMask(path) self.mask = path end
     function methods:SetPoint(...) self.point = { ... } end
     function methods:ClearAllPoints() self.point = nil end
     function methods:SetTexCoord(...) self.texCoords = { ... } end
@@ -49,9 +52,17 @@ local function harness(options)
         function object:CreateTexture(_, layer)
             local texture = create("Texture", nil, self)
             texture.layer = layer
+            h.layers[layer] = texture
             return texture
         end
-        if kind ~= "Texture" then h.frames[#h.frames + 1] = object end
+        if not options.legacyMask then
+            function object:CreateMaskTexture()
+                local mask = create("MaskTexture", nil, self)
+                h.masks[#h.masks + 1] = mask
+                return mask
+            end
+        end
+        if kind ~= "Texture" and kind ~= "MaskTexture" then h.frames[#h.frames + 1] = object end
         if name == "PreflightMinimapButton" then h.button = object end
         return object
     end
@@ -118,6 +129,33 @@ test("minimap launcher is visible by default and initialization is idempotent", 
     equal(#h.frames, count)
     equal(h.button, original)
     h:matchesMinimapScale()
+end)
+
+test("one circular mask clips both faction icons and the backing while leaving the rim intact", function()
+    local h = harness({ shape = "SQUARE" })
+    assert(h.launcher.Init())
+    local mask = assert(h.button.icon.mask)
+    equal(mask.texture, "Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    equal(mask.wrapX, "CLAMPTOBLACKADDITIVE")
+    equal(mask.wrapY, "CLAMPTOBLACKADDITIVE")
+    equal(mask.allPoints, h.button.icon)
+    equal(h.layers.BACKGROUND.mask, mask)
+    equal(h.layers.OVERLAY.mask, nil)
+    local original = h.button.icon.texture
+    h.faction = 1
+    h.launcher.ApplySettings()
+    h.launcher.Init()
+    assert(h.button.icon.texture ~= original)
+    equal(h.button.icon.mask, mask)
+    equal(#h.masks, 1)
+end)
+
+test("legacy texture masks also clip the icon and backing", function()
+    local h = harness({ legacyMask = true })
+    assert(h.launcher.Init())
+    equal(h.button.icon.mask, "Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    equal(h.layers.BACKGROUND.mask, h.button.icon.mask)
+    equal(h.layers.OVERLAY.mask, nil)
 end)
 
 test("icon follows the minimap's scale with WoW and ElvUI scale combinations", function()

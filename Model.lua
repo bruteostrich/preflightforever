@@ -27,6 +27,8 @@ local function importedKnowledge(entry)
         and entry.schema == 2 and type(entry.name) == "string" and entry.name ~= ""
 end
 
+local preserveDurations
+
 -- Older saves kept native observations inside each origin's route snapshot.
 -- Rebuild effective knowledge from proofs, never from the old mixed cache:
 -- 0.2.2 could fill that cache with incorrect remote "known" flags.
@@ -50,6 +52,7 @@ function Model.InitializeKnowledge(db)
         if identifier(mapID) and type(map) == "table" and type(map.origins) == "table" then
             for sourceID, origin in pairs(map.origins) do
                 if identifier(sourceID) and type(origin) == "table" and type(origin.reachable) == "table" then
+                    preserveDurations(db, mapID, sourceID, origin)
                     recover(sourceID)
                     for destinationID, reachable in pairs(origin.reachable) do
                         if reachable == true then recover(destinationID) end
@@ -284,6 +287,73 @@ local function routeOrigin(db, mapID, sourceID)
     return origin
 end
 
+-- Keep measured seconds independently of the latest map. A timing is never
+-- proof that the character has learned a point or can fly there today.
+local function durationCache(db, mapID, create)
+    if type(db.flightDurations) ~= "table" then
+        if not create then return end
+        db.flightDurations = {}
+    end
+    if type(db.flightDurations[mapID]) ~= "table" then
+        if not create then return end
+        db.flightDurations[mapID] = {}
+    end
+    return db.flightDurations[mapID]
+end
+
+local function legacyRecording(route, mapID, sourceID, destinationID)
+    if type(route) ~= "table" or not duration(route.duration)
+        or (route.durationSource ~= nil and route.durationSource ~= "Recorded flight")
+        or (route.mapID ~= nil and route.mapID ~= mapID)
+        or (route.sourceID ~= nil and route.sourceID ~= sourceID)
+        or (route.destinationID ~= nil and route.destinationID ~= destinationID) then return nil end
+    local valid = copyRoute(route, sourceID, destinationID)
+    return valid and valid.duration
+end
+
+-- Upgrade older per-route recordings on login and before replacing an origin.
+-- An older snapshot must never overwrite a newer measurement of the same path.
+preserveDurations = function(db, mapID, sourceID, origin)
+    if type(origin) ~= "table" or type(origin.routes) ~= "table" then return end
+    local cache = durationCache(db, mapID)
+    for destinationID, route in pairs(origin.routes) do
+        if type(route) == "table" and not (cache and duration(cache[route.key])) then
+            local seconds = legacyRecording(route, mapID, sourceID, destinationID)
+            if seconds then
+                cache = cache or durationCache(db, mapID, true)
+                cache[route.key] = seconds
+            end
+        end
+    end
+end
+
+function Model.GetDuration(db, mapID, key)
+    if type(db) ~= "table" or not identifier(mapID) or type(key) ~= "string"
+        or #key > 2000 or not key:match("^%d[%d:]*%d$") or key:find("::", 1, true) then return nil end
+    local first, last, seen, count = nil, nil, {}, 0
+    for part in key:gmatch("%d+") do
+        local id = tonumber(part)
+        if not identifier(id) or tostring(id) ~= part or seen[id] or count >= 100 then return nil end
+        first, last, seen[id], count = first or id, id, true, count + 1
+    end
+    if count < 2 then return nil end
+    local cache = durationCache(db, mapID)
+    local seconds = cache and duration(cache[key])
+    if seconds then return seconds end
+    local origin = routeOrigin(db, mapID, first)
+    local route = origin and origin.routes[last]
+    if type(route) == "table" and route.key == key then
+        return legacyRecording(route, mapID, first, last)
+    end
+    return nil
+end
+
+local function attachDuration(db, mapID, route)
+    local cache = durationCache(db, mapID)
+    local seconds = cache and duration(cache[route.key])
+    if seconds then route.duration, route.durationSource = seconds, "Recorded flight" end
+end
+
 local function knowledgeKey(db)
     local ids = {}
     for id, known in pairs(type(db.learned) == "table" and db.learned or {}) do
@@ -303,6 +373,7 @@ function Model.GetRoute(db, mapID, sourceID, destinationID)
     local route = copyRoute(origin.routes[destinationID], sourceID, destinationID)
     if route and route.mapID and route.mapID ~= mapID then return nil end
     if route then
+        attachDuration(db, mapID, route)
         -- A capture remains evidence of a past route, but newly known points
         -- can change the client's chosen connections. Retain the geometry and
         -- timing while allowing the UI to identify an older network snapshot.
@@ -324,6 +395,7 @@ function Model.RecordDuration(db, mapID, sourceID, destinationID, key, seconds, 
     if not normalized then return false end
     local route = Model.GetRoute(db, mapID, sourceID, destinationID)
     if not route or route.key ~= key then return false end
+    durationCache(db, mapID, true)[key] = normalized
     route.duration, route.durationSource = normalized, "Recorded flight"
     local origin = routeOrigin(db, mapID, sourceID)
     origin.routes[destinationID] = copyRoute(route, sourceID, destinationID)
@@ -368,8 +440,7 @@ function Model.RecordSnapshot(db, live, now)
     end
     map.nodes = type(map.nodes) == "table" and map.nodes or {}
     map.origins = type(map.origins) == "table" and map.origins or {}
-    local previousOrigin = map.origins[live.sourceID]
-    local previousRoutes = type(previousOrigin) == "table" and previousOrigin.routes
+    preserveDurations(db, live.mapID, live.sourceID, map.origins[live.sourceID])
     local origin = { reachable = {}, routes = {}, seenAt = timestamp(now) }
     if type(db.clientBuild) == "string" and db.clientBuild ~= "" then origin.clientBuild = db.clientBuild end
     map.origins[live.sourceID] = origin
@@ -395,11 +466,7 @@ function Model.RecordSnapshot(db, live, now)
                 origin.reachable[node.id] = true
                 local route = copyRoute(node.route, live.sourceID, node.id)
                 if route and (not route.mapID or route.mapID == live.mapID) then
-                    local previous = type(previousRoutes) == "table"
-                        and copyRoute(previousRoutes[node.id], live.sourceID, node.id)
-                    if previous and previous.key == route.key and previous.duration then
-                        route.duration, route.durationSource = previous.duration, previous.durationSource
-                    end
+                    attachDuration(db, live.mapID, route)
                     origin.routes[node.id] = route
                 end
             end

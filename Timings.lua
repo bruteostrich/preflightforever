@@ -4,7 +4,7 @@ ns.Timings = Timings
 
 -- Normal-speed seconds from InFlight's Classic Era defaults plus Forever
 -- overrides. This intentionally excludes post-Cataclysm, TBC and Wrath data.
--- Source commit: 4b2b3baed78b13c129405330e5abbdc0c0d6b8fd
+-- Leg baseline: 4b2b3baed78b13c129405330e5abbdc0c0d6b8fd
 -- MIT licensed; see THIRD_PARTY_NOTICES.txt. These are endpoint estimates,
 -- not a promise that another character follows exactly the same route.
 local data = {
@@ -78,6 +78,78 @@ local data = {
     },
 }
 
+-- InFlight endpoint changes from 38c6a71a612f9dc0b0fa756f985bc518f21d36e4.
+-- These supply the first estimate. The original leg times provide a separate
+-- reference when a newer estimate describes a different set of stops.
+local revised = {
+    Horde = {
+        [10] = { [13] = 74 },
+        [11] = { [3203] = 583 },
+        [13] = { [10] = 74 },
+        [17] = { [10] = 190 },
+        [18] = { [3203] = 436 },
+        [20] = { [3203] = 375 },
+        [21] = { [10] = 452, [3203] = 128 },
+        [22] = { [48] = 419 },
+        [23] = { [3242] = 309 },
+        [38] = { [25] = 344, [40] = 395, [80] = 395 },
+        [48] = { [61] = 347 },
+        [55] = { [30] = 309, [58] = 392 },
+        [56] = { [17] = 498, [76] = 587, [3203] = 170 },
+        [70] = { [3203] = 141 },
+        [76] = { [3203] = 418 },
+        [77] = { [53] = 376 },
+        [559] = { [53] = 117, [3242] = 37 },
+        [3203] = { [13] = 444, [17] = 328, [18] = 414, [20] = 342, [21] = 120, [56] = 154 },
+    },
+    Alliance = {
+        [2] = { [3276] = 245 },
+        [5] = { [19] = 228, [3276] = 132 },
+        [6] = { [3276] = 282 },
+        [7] = { [14] = 110 },
+        [12] = { [3276] = 191 },
+        [14] = { [3276] = 428 },
+        [19] = { [8] = 534, [43] = 768, [3276] = 362 },
+        [26] = { [31] = 627, [79] = 712 },
+        [27] = { [31] = 780 },
+        [31] = { [27] = 776 },
+        [39] = { [27] = 772, [41] = 354 },
+        [41] = { [28] = 499, [79] = 242, [3242] = 807 },
+        [43] = { [3276] = 429 },
+        [45] = { [16] = 576, [3276] = 281 },
+        [52] = { [27] = 376, [3242] = 81 },
+        [71] = { [6] = 186 },
+        [79] = { [41] = 258 },
+        [559] = { [52] = 112, [3242] = 37 },
+        [3242] = { [52] = 75 },
+        [3276] = { [2] = 243, [4] = 264, [5] = 131, [6] = 282, [7] = 324, [8] = 173, [12] = 191, [14] = 421, [16] = 335, [19] = 358 },
+    },
+}
+
+-- Directed legs without a baseline. Rounded 3D yards from RoutesData.lua
+-- (Forever 1.60.2.71567), limited to eligible factions. See the graph test.
+local legYards = {
+    Horde = {
+        [17] = { [3203] = 9767 },
+        [21] = { [3203] = 3821 },
+        [53] = { [3242] = 4078 },
+        [56] = { [3203] = 5085 },
+        [70] = { [3203] = 4113 },
+        [559] = { [3242] = 1866 },
+        [3203] = { [17] = 9845, [21] = 3607, [56] = 4624, [70] = 3993 },
+        [3242] = { [53] = 3967, [559] = 1849 },
+    },
+    Alliance = {
+        [5] = { [3276] = 3962 },
+        [8] = { [3276] = 5531 },
+        [52] = { [3242] = 4057 },
+        [71] = { [3276] = 3936 },
+        [559] = { [3242] = 1866 },
+        [3242] = { [52] = 3745, [559] = 1849 },
+        [3276] = { [5] = 3917, [8] = 5193, [71] = 3676 },
+    },
+}
+
 local function positive(value)
     return type(value) == "number" and value == value and value > 0 and value < math.huge
 end
@@ -86,33 +158,106 @@ local function identifier(value)
     return positive(value) and value == math.floor(value)
 end
 
--- Speed perks are applied by the caller, after choosing measured or database
--- data. Returning baseline seconds prevents a cached perk from applying twice.
-function Timings.Lookup(faction, mapID, sourceID, destinationID, route)
-    if faction == 1 then faction = "Horde" elseif faction == 2 then faction = "Alliance" end
-    local factionData = data[faction]
-    if not factionData or not identifier(mapID) or not identifier(sourceID)
-        or not identifier(destinationID) or sourceID == destinationID then return nil end
-    local source = factionData[sourceID]
-    local direct = source and source[destinationID]
-    if positive(direct) then return direct, "InFlight database estimate" end
+local maxDifference, yardsPerSecond = 0.15, 30
 
-    -- Only sum known legs along a route actually captured at a flight master.
-    -- Do not invent a route or silently omit a leg whose duration is missing.
-    local points = type(route) == "table" and route.points
-    if type(points) ~= "table" or #points < 2 or #points > 100 then return nil end
-    if type(points[1]) ~= "table" or points[1].id ~= sourceID
-        or type(points[#points]) ~= "table" or points[#points].id ~= destinationID then return nil end
-    local total = 0
-    for i = 1, #points - 1 do
-        local first, last = points[i], points[i + 1]
-        if type(first) ~= "table" or type(last) ~= "table"
-            or not identifier(first.id) or not identifier(last.id) or first.id == last.id then return nil end
-        local from = factionData[first.id]
-        local seconds = from and from[last.id]
-        if not positive(seconds) then return nil end
+local function lookup(dataSet, faction, from, to)
+    local destinations = dataSet[faction][from]
+    return destinations and destinations[to]
+end
+
+local function current(faction, from, to)
+    return lookup(revised, faction, from, to) or lookup(data, faction, from, to)
+end
+
+-- Compare complete paths only. A missing leg must never shorten the total.
+-- When there is no whole-trip value, check the updated leg sum against the
+-- same baseline. Only the baseline substitutes path lengths for missing legs.
+local function sumLegs(faction, points, baseline)
+    local total, geometry = 0, false
+    for i = 2, #points do
+        local from, to = points[i - 1].id, points[i].id
+        local seconds
+        if baseline then
+            seconds = lookup(data, faction, from, to)
+            if not seconds then
+                local yards = lookup(legYards, faction, from, to)
+                if yards then seconds, geometry = yards / yardsPerSecond, true end
+            end
+        else
+            seconds = current(faction, from, to)
+        end
+        if not seconds then return end
         total = total + seconds
     end
-    if positive(total) then return total, "InFlight route-leg estimate" end
+    return total, geometry
+end
+
+local function itinerary(route, mapID, sourceID, destinationID)
+    local points = type(route) == "table" and route.points
+    if type(points) ~= "table" or #points < 2 or #points > 100
+        or (route.mapID and route.mapID ~= mapID)
+        or (route.sourceID and route.sourceID ~= sourceID)
+        or (route.destinationID and route.destinationID ~= destinationID) then return end
+    local ids, seen = {}, {}
+    for i = 1, #points do
+        local point = points[i]
+        if type(point) ~= "table" or not identifier(point.id) or seen[point.id]
+            or point.transition or point.special then return end
+        seen[point.id], ids[i] = true, tostring(point.id)
+    end
+    if points[1].id ~= sourceID or points[#points].id ~= destinationID then return end
+    local key = table.concat(ids, ":")
+    if route.key and route.key ~= key then return end
+    return key
+end
+
+-- Joining flights can shorten approaches to intermediate stops. Keep the
+-- whole-trip estimate when it agrees closely with the complete leg total.
+-- Speed perks are applied once by the caller to the resulting normal seconds.
+function Timings.Lookup(faction, mapID, sourceID, destinationID, route)
+    if faction == 1 then faction = "Horde" elseif faction == 2 then faction = "Alliance" end
+    if not data[faction] or not identifier(mapID) or not identifier(sourceID)
+        or not identifier(destinationID) or sourceID == destinationID then return nil end
+    local estimate = current(faction, sourceID, destinationID)
+    local source = "InFlight database estimate"
+    local reference, geometry
+    if route then
+        if not itinerary(route, mapID, sourceID, destinationID) then return nil end
+        if not estimate then
+            estimate = sumLegs(faction, route.points, false)
+            source = "InFlight route-leg estimate"
+        end
+        reference, geometry = sumLegs(faction, route.points, true)
+    else
+        local yards = lookup(legYards, faction, sourceID, destinationID)
+        if yards then reference, geometry = yards / yardsPerSecond, true end
+    end
+    if reference and (not estimate or math.abs(estimate - reference) > reference * maxDifference) then
+        return reference, geometry and "Flight path estimate" or "InFlight route-leg estimate"
+    end
+    if estimate then return estimate, source end
+    return nil
+end
+
+-- A personal time is only valid for the exact ordered stops. This also works
+-- for a projected route after a later partial map read lost the original hops.
+function Timings.Resolve(db, faction, mapID, sourceID, destinationID, route)
+    if type(route) == "table" and route.key then
+        local seconds = ns.Model.GetDuration(db, mapID, route.key)
+        if seconds then
+            if not itinerary(route, mapID, sourceID, destinationID) then return nil end
+            return seconds, "Recorded flight"
+        end
+    end
+    return Timings.Lookup(faction, mapID, sourceID, destinationID, route)
+end
+
+function Timings.Preview(db, preview, sourceID, destinationID)
+    local mapID = preview.mapID
+    local route = ns.Model.GetRoute(db, mapID, sourceID, destinationID)
+    if (not route or route.stale) and ns.Routes then
+        route = ns.Routes.Estimate(preview, sourceID, destinationID) or route
+    end
+    return route, Timings.Resolve(db, preview.faction, mapID, sourceID, destinationID, route)
 end
 

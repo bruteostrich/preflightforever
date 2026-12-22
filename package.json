@@ -1,7 +1,7 @@
 {
   "name": "preflightforever-wow-addon",
   "private": true,
-  "version": "0.7.8",
+  "version": "0.7.9",
   "description": "Development checks for the Preflight Forever WoW addon",
   "scripts": {
     "test": "node tests/run.cjs"

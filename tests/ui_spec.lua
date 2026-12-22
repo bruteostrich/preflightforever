@@ -181,11 +181,12 @@ local function harness(options)
     ns.API = { Context = function() return h.context end,
         GetFlightSpeedFactor = function() return h.speedFactor end,
         Facing = function() return h.facing end }
-    ns.Timings = { Lookup = function(faction, mapID, sourceID, destinationID, route)
+    assert(loadfile("Timings.lua"))("PreflightForever", ns)
+    ns.Timings.Lookup = function(faction, mapID, sourceID, destinationID, route)
         h.lookupCalls = h.lookupCalls + 1
         h.lookupArgs = { faction, mapID, sourceID, destinationID, route }
         return h.databaseDuration, h.databaseSource
-    end }
+    end
     assert(loadfile("Model.lua"))("PreflightForever", ns)
     assert(loadfile("Layout.lua"))("PreflightForever", ns)
     ns.Print = function(message) h.messages[#h.messages + 1] = message end
@@ -1504,13 +1505,21 @@ test("the button counts down a flight over its dimmed icon", function()
     equal(countdown:IsShown(), true)
     equal(countdown:GetText(), "1:24")
     near(h.launcher.icon.vertexColor[1], 0.45)
+    remaining = 0.2
+    h.launcher.scripts.OnUpdate(h.launcher, 0.1)
+    equal(countdown:GetText(), "0:01")
     remaining = 0
     h.launcher.scripts.OnUpdate(h.launcher, 0.1)
-    equal(countdown:GetText(), "0:00")
+    equal(countdown:GetText(), "Soon")
+    equal(countdown:IsShown(), true)
+    near(h.launcher.icon.vertexColor[1], 0.45)
     remaining = nil
     h.launcher.scripts.OnUpdate(h.launcher, 0.1)
     equal(countdown:IsShown(), false)
     near(h.launcher.icon.vertexColor[1], 1)
+    remaining = 120
+    h.launcher.scripts.OnUpdate(h.launcher, 0.1)
+    equal(countdown:GetText(), "2:00")
 end)
 
 test("the button shows a wind rider for Horde and a gryphon otherwise", function()

@@ -266,22 +266,7 @@ local function showNodeDetails(self)
     details.route:SetTextColor(0.83, 0.84, 0.87)
     statusText:SetText("")
     if ns.origin and ns.Model.CanPlan(ns.origin, node) then
-        local route = ns.Model.GetRoute(ns.db, ns.preview.mapID, ns.origin.id, node.id)
-        if (not route or route.stale) and ns.Routes then
-            local estimated = ns.Routes.Estimate(ns.preview, ns.origin.id, node.id)
-            if estimated then
-                -- A measured time belongs to its exact stop chain, even
-                -- when its original capture needs a fresh native check.
-                if route and route.key == estimated.key then
-                    estimated.duration, estimated.durationSource = route.duration, route.durationSource
-                end
-                route = estimated
-            end
-        end
-        local duration, source = route and route.duration, route and route.durationSource
-        if not duration and ns.Timings then
-            duration, source = ns.Timings.Lookup(ns.preview.faction, ns.preview.mapID, ns.origin.id, node.id, route)
-        end
+        local route, duration, source = ns.Timings.Preview(ns.db, ns.preview, ns.origin.id, node.id)
         local fare, estimatedFare
         if ns.Fares then
             fare, estimatedFare = ns.Fares.Lookup(ns.preview, ns.origin.id, node.id, route, ns.taxiOpen and ns.live or nil)
@@ -361,7 +346,9 @@ local function updateCountdown()
     local remaining = ns.Tracker and ns.Tracker.Remaining and ns.Tracker.Remaining()
     if remaining then
         local seconds = math.ceil(remaining)
-        launcher.countdown:SetText(string.format("%d:%02d", math.floor(seconds / 60), seconds % 60))
+        -- The estimate can expire before touchdown. Keep the state readable
+        -- on the small floating button while the tracker measures the rest.
+        launcher.countdown:SetText(seconds > 0 and string.format("%d:%02d", math.floor(seconds / 60), seconds % 60) or "Soon")
         if not launcher.countdown:IsShown() then
             launcher.countdown:Show()
             launcher.icon:SetVertexColor(0.45, 0.45, 0.45)

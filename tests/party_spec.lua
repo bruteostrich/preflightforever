@@ -688,6 +688,71 @@ local function borderParty()
     return s, a, b
 end
 
+-- Thorium Point to Lakeshire has two possible connections. The recipient
+-- can know the shortcut through Morgan's Vigil even when the sender doesn't.
+local function timedParty()
+    local s, a, b = party()
+    for _, file in ipairs({ "Timings.lua", "RoutesData.lua", "Routes.lua" }) do
+        assert(loadfile(file))("PreflightForever", b.ns)
+    end
+    for _, player in ipairs({ a, b }) do
+        player.source.id, player.source.name, player.source.zoneMapID = 74, "Thorium Point", 1427
+        player.destination.id, player.destination.name, player.destination.zoneMapID = 5, "Lakeshire", 1433
+        player.preview.player.zoneMapID = 1427
+        player.preview.nodes = { player.source, player.destination,
+            { id = 6, name = "Ironforge" }, { id = 2, name = "Stormwind" },
+            { id = 71, name = "Morgan's Vigil" } }
+        for index, node in ipairs(player.preview.nodes) do
+            node.x, node.y, node.instanceID = index / 10, 0.5, 0
+            node.learned = node.id ~= 71 or player == b
+        end
+        player.ns.Refresh()
+        equal(player.ns.origin.id, 74)
+    end
+    return s, b
+end
+
+local function timedVisit(b, shortcut, seconds)
+    local nodes = b.preview.nodes
+    local points = shortcut and { nodes[1], nodes[5], nodes[2] }
+        or { nodes[1], nodes[3], nodes[4], nodes[2] }
+    local key = shortcut and "74:71:5" or "74:6:2:5"
+    local live = { mapID = 1415, sourceID = 74, nodes = {} }
+    for i, point in ipairs(points) do
+        live.nodes[i] = { id = point.id, name = point.name, state = i == 1 and "CURRENT" or "REACHABLE" }
+    end
+    live.nodes[#points].route = { key = key, points = points }
+    assert(b.ns.Model.RecordSnapshot(b.ns.db, live, 100))
+    assert(b.ns.Model.RecordDuration(b.ns.db, 1415, 74, 5, key, seconds, 1))
+end
+
+test("party time uses the recipient's known connections before the first native route", function()
+    local s, b = timedParty()
+    equal(b.ns.Model.GetRoute(b.ns.db, 1415, 74, 5), nil)
+    s:share()
+    equal(b.ns.Party.GetInvite().seconds, 160) -- 96s to Morgan's Vigil, then 64s to Lakeshire.
+end)
+
+test("a newly discovered shortcut replaces a stale measured party time", function()
+    local s, b = timedParty()
+    timedVisit(b, false, 415)
+    b.ns.db.learned[71] = true
+    assert(b.ns.Model.GetRoute(b.ns.db, 1415, 74, 5).stale)
+    s:share()
+    local route, seconds = b.ns.Timings.Preview(b.ns.db, b.preview, 74, 5)
+    equal(route.key, "74:71:5")
+    equal(seconds, 160)
+    equal(b.ns.Party.GetInvite().seconds, seconds)
+end)
+
+test("party time uses a matching personal measurement and applies the recipient's speed once", function()
+    local s, b = timedParty()
+    timedVisit(b, true, 157.5)
+    b.ns.API.GetFlightSpeedFactor = function() return 1.2 end
+    s:share()
+    equal(b.ns.Party.GetInvite().seconds, 132)
+end)
+
 test("a sender in Dun Morogh can share nearby Ironforge with a member closer to Thelsamar", function()
     local s, a, b = borderParty()
     b.ns.db.observed[14] = true

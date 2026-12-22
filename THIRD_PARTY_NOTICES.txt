@@ -55,14 +55,16 @@ Preflight Forever bundled flight-time data
 
 Source: InFlight, https://github.com/LudiusMaximus/InFlight
 File: Defaults.lua (global_classic and global_forever numeric durations only)
-Commit: 4b2b3baed78b13c129405330e5abbdc0c0d6b8fd
-Commit date: 2026-11-15
-Source: https://github.com/LudiusMaximus/InFlight/blob/4b2b3baed78b13c129405330e5abbdc0c0d6b8fd/Defaults.lua
+Baseline for individual legs (2026-11-15)
+https://github.com/LudiusMaximus/InFlight/blob/4b2b3baed78b13c129405330e5abbdc0c0d6b8fd/Defaults.lua
+Endpoint updates (2026-12-03)
+https://github.com/LudiusMaximus/InFlight/blob/38c6a71a612f9dc0b0fa756f985bc518f21d36e4/Defaults.lua
 
 The extracted data combines Classic Era normal-speed timings with Forever
 corrections, matching InFlight's own Forever selection. It does not include
 post-Cataclysm, TBC or Wrath timings. Durations are estimates keyed by faction
-and taxi-node endpoints; personal measured routes take precedence in Preflight Forever.
+and taxi-node endpoints. Personal measured routes take precedence in Preflight Forever.
+Leg lengths for missing timings come from the Blizzard flight data cited above.
 No InFlight addon installation is required.
 
 MIT License

@@ -1,5 +1,19 @@
 # Preflight Forever changelog
 
+## 0.7.9
+
+### Flight times that account for your route
+
+- **Better estimates on multi-stop flights.** Preflight checks the time between two towns against the actual stops along the way. For example, Ironforge to Lakeshire via Stormwind now starts at about **5:23** at normal speed, up from **3:21**. Once you fly that route, your own measured time takes priority.
+- **More routes have a timer.** The updated database includes 45 additional times and 24 corrections. If a leg has no timing, Preflight can estimate it from the distance flown. This fills gaps around Farholde Keep, Rog'mar, and Tainted Foothills.
+- **Learned times survive incomplete flight maps.** Preflight remembers each character's time for each sequence of stops, even if a flight master temporarily omits a destination or offers a different route. Existing recordings carry over automatically.
+- **Party invitations and the planner agree.** Both use the recipient's known connections, personal times, and flight speed. At takeoff the countdown uses the flight master's confirmed route.
+- **Clearer countdowns.** If a flight runs longer than expected, the floating button shows **Soon** and keeps measuring until landing. A failed or replaced departure can no longer leave the previous flight's countdown running.
+
+### Minimap button
+
+The gryphon and wind rider icons and their backgrounds are clipped to the circular border. Square corners no longer stick out around the rim.
+
 ## 0.7.8
 
 ### Ready for the Forever 1.60.2 update

@@ -61,6 +61,12 @@ Run `node scripts/ImportTaxiData.cjs` to verify the three source tables against 
 
 The Polestar license text that applied to the 0.3.0–0.3.1 route data is kept for reference in `research/licenses/LICENSE-ROUTES-Polestar.txt`.
 
+## Flight timing
+
+`Timings.Preview` chooses the route for the planner and the recipient's party invitation. `Timings.Resolve` uses that itinerary or the real departure stops to look up a per-character measurement in `PreflightDB.flightDurations[mapID][routeKey]`. An ordered key such as `6:2:5` includes every stop. The cache only supplies durations. Replacing an origin's current offers never makes a cached route available again.
+
+`Timings.Lookup` applies the 69 updated InFlight entries to the 882-entry baseline in `data` (45 additions and 24 corrections). For both versions, merge the numeric entries of `global_classic` then `global_forever` from the two commits pinned in `THIRD_PARTY_NOTICES.txt`. Use the current endpoint time or a complete sum of current leg times. Cross-check it against a separate complete sum of the original leg times, filling missing legs from the faction-compatible directed lengths in `RoutesData.lua` at 30 yards per second. Retain the current estimate within 15% of that reference. Otherwise use the reference. Apply Frequent Flier once, after these calculations.
+
 ## Art
 
 The CurseForge logo source is `art/logo.svg`, with 400×400 and 1024×1024 PNG exports beside it.

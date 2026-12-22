@@ -2,9 +2,17 @@
 
 These checks require the actual Forever client. They are not claimed as completed by the mocked test suite.
 
-## 0.7.8 client compatibility
+## 0.7.9 timing and minimap checks
 
-- Load the same package on 1.60.1 and 1.60.2 PTR. Check that the addon loads with outdated addons disabled, `/pf debug` reports 0.7.8, and the character retains learned points and preferences.
+- Before recording a personal time, check Ironforge → Stormwind → Lakeshire. With these exact stops and no speed bonus, expect about 5:23. Check a flight involving Farholde Keep, Rog'mar or Tainted Foothills as well.
+- Compare the invitation with the recipient's preview at the same departure. Discover a shortcut and repeat. Verify that each player sees a time appropriate to their own character and that the countdown follows the native stops on takeoff.
+- Complete a flight, reload and check that its personal time returns. Change routes, then return to the original stops. The measurement should survive both route changes and partial map reads.
+- After a refused flight, select a different route immediately. Check for a fresh countdown. If a flight runs long, the launcher should show **Soon** until landing, then restore the icon.
+- Check the rim, corners and hover glow of the Alliance and Horde minimap buttons, including on a square ElvUI minimap. Check left click, right click and dragging.
+
+## Client compatibility
+
+- Load the same package on 1.60.1 and 1.60.2 PTR. Check that the addon loads with outdated addons disabled, `/pf debug` reports 0.7.9, and the character retains learned points and preferences.
 - On each client, use two party members with the same first name and different surnames. Send an invitation, accept it with **Trust for Party**, then clear it from the sender. Verify the correct member's response and queue each time. Repeat after a roster refresh, with one member on 0.7.7 if possible.
 - On the PTR, if a name becomes unavailable while grouped, verify the pending invitation and status survive, the name returns after a roster refresh, and the organizer's **Clear queue** still works. Confirm that actually leaving the group ends party trust.
 - At the shared departure, if the map loads only partly, confirm that a missing destination stays pending. Reopen the map and confirm that an available flight departs once, while a definite refusal shows **Not offered**. Check that fare and route previews still agree with the native map on both clients.

@@ -488,10 +488,105 @@ test("recorded duration is normalized and only attached to the exact route", fun
     local route = assert(M.GetRoute(db, 1415, 10, 20))
     equal(route.duration, 120)
     equal(route.durationSource, "Recorded flight")
+    equal(M.GetDuration(db, 1415, "10:15:20"), 120)
+    equal(M.GetDuration(db, 1415, "20:15:10"), nil)
+    equal(M.GetDuration(db, 1414, "10:15:20"), nil)
+    equal(M.GetDuration({}, 1415, "10:15:20"), nil)
     equal(M.RecordDuration(db, 1415, 10, 20, "10:20", 500, 1), false)
     equal(M.GetRoute(db, 1415, 10, 20).duration, 120)
     M.RecordSnapshot(db, live, 2)
     equal(M.GetRoute(db, 1415, 10, 20).duration, 120)
+end)
+
+test("a partial read or refusal preserves timing without restoring an unavailable flight", function()
+    for _, change in ipairs({
+        function(live) live.nodes[2].id = nil end,
+        function(live) live.nodes[2].route = nil end,
+        function(live) live.nodes[2].route.points[2].x = nil end,
+        function(live) table.remove(live.nodes, 2) end,
+        function(live) live.complete, live.nodes[2].state = true, "UNREACHABLE" end,
+    }) do
+        local db, live = {}, routeFixture()
+        M.RecordSnapshot(db, live, 1)
+        assert(M.RecordDuration(db, 1415, 10, 20, "10:15:20", 100, 1.2))
+        live.complete = false
+        change(live)
+        M.RecordSnapshot(db, live, 2)
+        M.InitializeKnowledge(db)
+        equal(M.GetRoute(db, 1415, 10, 20), nil)
+        equal(M.GetDuration(db, 1415, "10:15:20"), 120)
+        equal(M.RecordDuration(db, 1415, 10, 20, "10:15:20", 900, 1), false)
+        M.RecordSnapshot(db, routeFixture(), 3)
+        equal(M.GetRoute(db, 1415, 10, 20).duration, 120)
+        equal(db.maps[1415].origins[10].routes[20].duration, 120)
+    end
+end)
+
+test("legacy times migrate on login or before the first replacement snapshot", function()
+    for _, login in ipairs({ true, false }) do
+        local db, live = {}, routeFixture()
+        M.RecordSnapshot(db, live, 1)
+        local old = db.maps[1415].origins[10].routes[20]
+        old.duration, old.durationSource = 91, "Recorded flight"
+        equal(M.GetDuration(db, 1415, old.key), 91)
+        equal(db.flightDurations, nil)
+        if login then
+            M.InitializeKnowledge(db)
+            equal(db.flightDurations[1415][old.key], 91)
+            old.duration = 80
+            M.InitializeKnowledge(db)
+            equal(M.GetRoute(db, 1415, 10, 20).duration, 91)
+        end
+        live.nodes[2].route = nil
+        M.RecordSnapshot(db, live, 2)
+        equal(M.GetDuration(db, 1415, old.key), 91)
+        db.maps, db.observed = {}, {}
+        M.InitializeKnowledge(db)
+        equal(M.GetDuration(db, 1415, old.key), 91)
+        equal(db.learned[20], nil)
+        equal(M.GetRoute(db, 1415, 10, 20), nil)
+    end
+end)
+
+test("legacy migration ignores estimates and damaged measurements", function()
+    for _, change in ipairs({
+        function(r) r.durationSource = "Database estimate" end,
+        function(r) r.duration = 1 / 0 end,
+        function(r) r.mapID = 1414 end,
+        function(r) r.destinationID = 99 end,
+        function(r) r.points[2].id = 16 end,
+        function(r) r.key = "10:20" end,
+    }) do
+        local db, live = {}, routeFixture()
+        M.RecordSnapshot(db, live, 1)
+        local old = db.maps[1415].origins[10].routes[20]
+        old.duration, old.durationSource = 91, "Recorded flight"
+        change(old)
+        M.InitializeKnowledge(db)
+        equal(M.GetDuration(db, 1415, old.key), nil)
+        M.RecordSnapshot(db, live, 2)
+        equal(M.GetRoute(db, 1415, 10, 20).duration, nil)
+    end
+end)
+
+test("duration lookups ignore bad keys and recover from damaged cache containers", function()
+    local cache = {}
+    local db = { flightDurations = { [1415] = cache } }
+    for _, key in ipairs({ "10", "10::20", "10:10:20", "10:0:20", "01:20", "10:20:", "10:3.5:20", 123 }) do
+        cache[key] = 99
+        equal(M.GetDuration(db, 1415, key), nil)
+    end
+    for _, bad in ipairs({ 0, -1, 86400, math.huge, 0 / 0, "300" }) do
+        cache["10:15:20"] = bad
+        equal(M.GetDuration(db, 1415, "10:15:20"), nil)
+    end
+    for _, damaged in ipairs({ "broken", { [1415] = 1 } }) do
+        db = { flightDurations = damaged }
+        M.RecordSnapshot(db, routeFixture(), 1)
+        equal(M.GetDuration(db, 1415, "10:15:20"), nil)
+        assert(M.RecordDuration(db, 1415, 10, 20, "10:15:20", 98, 1))
+        equal(M.GetDuration(db, 1415, "10:15:20"), 98)
+    end
 end)
 
 test("a native capture can include an unknown intermediate without being stale", function()
@@ -568,7 +663,7 @@ test("a changed client build marks recorded routes stale until refreshed", funct
     equal(db.maps[1415].origins[10].clientBuild, "1.60.1.71092")
 end)
 
-test("a changed path invalidates the old path's timing", function()
+test("alternate paths retain independent times when the original itinerary returns", function()
     local db, live = {}, routeFixture()
     M.RecordSnapshot(db, live, 1)
     M.RecordDuration(db, 1415, 10, 20, "10:15:20", 100, 1)
@@ -577,6 +672,13 @@ test("a changed path invalidates the old path's timing", function()
     M.RecordSnapshot(db, live, 2)
     equal(M.GetRoute(db, 1415, 10, 20).duration, nil)
     equal(M.RecordDuration(db, 1415, 10, 20, "10:15:20", 100, 1), false)
+    assert(M.RecordDuration(db, 1415, 10, 20, "10:16:20", 83, 1))
+    M.RecordSnapshot(db, routeFixture(), 3)
+    equal(M.GetRoute(db, 1415, 10, 20).duration, 100)
+    assert(M.RecordDuration(db, 1415, 10, 20, "10:15:20", 105, 1))
+    M.RecordSnapshot(db, live, 4)
+    equal(M.GetRoute(db, 1415, 10, 20).duration, 83)
+    equal(M.GetDuration(db, 1415, "10:15:20"), 105)
 end)
 
 test("route lookup rejects unknown or no-longer-reachable endpoints", function()

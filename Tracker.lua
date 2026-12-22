@@ -46,7 +46,7 @@ local function arrived(flight)
     return dx * dx + dy * dy <= 175 * 175
 end
 
-local function poll(token)
+local function poll(token, sampleOnly)
     local flight = active
     if not flight or token ~= generation then return end
     local now = clock()
@@ -75,20 +75,18 @@ local function poll(token)
         cancelTiming()
         return
     end
-    C_Timer.After(0.2, function() poll(token) end)
+    if not sampleOnly then C_Timer.After(0.2, function() poll(token) end) end
 end
 
--- Expected time in the air at the current speed, chosen like the planner's
--- preview: this exact route's recorded time first, then the InFlight estimate.
+-- Resolve the native itinerary at normal speed before applying this rider's perk.
+local function normalSeconds(live, node, route)
+    local faction = type(A.Faction) == "function" and A.Faction() or nil
+    return ns.Timings.Resolve(db, faction, live.mapID, live.sourceID, node.id, route)
+end
+
 local function expectedSeconds(live, node, route, factor)
-    local recorded = M.GetRoute(db, live.mapID, live.sourceID, node.id)
-    local seconds = recorded and recorded.key == route.key and recorded.duration or nil
-    if not seconds and type(ns.Timings) == "table" and type(ns.Timings.Lookup) == "function" then
-        local faction = type(A.Faction) == "function" and A.Faction() or nil
-        local ok, value = pcall(ns.Timings.Lookup, faction, live.mapID, live.sourceID, node.id, route)
-        if ok then seconds = value end
-    end
-    if finite(seconds) and seconds > 0 then return seconds / factor end
+    local ok, seconds = pcall(normalSeconds, live, node, route)
+    if ok and finite(seconds) and seconds > 0 then return seconds / factor end
 end
 
 -- Seconds left on the current flight, or nil when no timed flight is in the
@@ -137,7 +135,16 @@ local function watchManual(live, node, now)
 end
 
 function T.BeforeTake(live, slot, native)
-    manual = nil
+    if active and active.startedAt then
+        -- A player may depart again before the next landing check. Settle
+        -- the first trip now, but ignore stray selections while still aloft.
+        poll(generation, true)
+        if active then return false end
+    end
+    -- Every new selection replaces an unconfirmed one, even when we cannot
+    -- time it. A matching manual queue can still be confirmed independently.
+    local polling = active ~= nil
+    active, manual = nil, nil
     if type(db) ~= "table" or type(C_Timer) ~= "table" or type(C_Timer.After) ~= "function" then return false end
     local now, node = clock(), nodeForSlot(live, slot)
     if not now or not node then return false end
@@ -149,25 +156,25 @@ function T.BeforeTake(live, slot, native)
     local first, last = route.points[1], route.points[#route.points]
     if type(first) ~= "table" or type(last) ~= "table" or first.id ~= live.sourceID or last.id ~= node.id
         or not finite(last.instanceID) or not finite(last.worldX) or not finite(last.worldY) then return false end
-    if active and active.mapID == live.mapID and active.sourceID == live.sourceID
-        and active.destinationID == node.id and active.key == route.key then
-        -- The explicit call before Preflight's departure and the secure
-        -- posthook refer to the same attempt; keep one timer and start time.
-        return true
-    end
-    cancelTiming()
     active = { mapID = live.mapID, sourceID = live.sourceID, destinationID = node.id,
         key = route.key, requestedAt = now, speedFactor = factor,
         instanceID = last.instanceID, worldX = last.worldX, worldY = last.worldY,
         expected = expectedSeconds(live, node, route, factor) }
-    local token = generation
-    C_Timer.After(0.2, function() poll(token) end)
+    -- Reuse the pending poll for a retry or our own secure posthook.
+    -- A new poll must invalidate any callbacks from abandoned selections.
+    if not polling then
+        generation = generation + 1
+        local token = generation
+        C_Timer.After(0.2, function() poll(token) end)
+    end
     return true
 end
 
 function T.SetSnapshot(live)
-    if manual and (not interactionOpen or type(live) ~= "table"
-        or live.mapID ~= snapshot.mapID or live.sourceID ~= snapshot.sourceID) then manual = nil end
+    if not interactionOpen or type(live) ~= "table"
+        or live.mapID ~= snapshot.mapID or live.sourceID ~= snapshot.sourceID then
+        if active and active.startedAt then poll(generation, true) else T.CancelPending() end
+    end
     snapshot = type(live) == "table" and live or nil
     closedAt, interactionOpen = nil, snapshot ~= nil
 end
@@ -185,7 +192,7 @@ function T.Init(database)
             -- Native TakeTaxiNode can synchronously close the map before
             -- its secure posthook runs. Keep that snapshot for this call.
             local justClosed = now and closedAt and now >= closedAt and now - closedAt <= 0.5
-            if snapshot and (interactionOpen or justClosed) then T.BeforeTake(snapshot, slot, true) end
+            T.BeforeTake((interactionOpen or justClosed) and snapshot or nil, slot, true)
         end)
         hookInstalled = ok
     end

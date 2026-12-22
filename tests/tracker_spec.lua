@@ -49,6 +49,7 @@ local function harness(noHook)
         return record(...)
     end
     ns.Model.RecordSnapshot(h.db, h.live, 0)
+    assert(loadfile("Timings.lua"))("PreflightForever", ns)
     assert(loadfile("Tracker.lua"))("PreflightForever", ns)
     h.T = ns.Tracker
     h.T.Init(h.db)
@@ -239,6 +240,92 @@ test("rejected requests and never-started flights do not teach timings", functio
     equal(h.saved, 0)
 end)
 
+test("an untrackable replacement cannot inherit a rejected selection's clock or queue confirmation", function()
+    for _, change in ipairs({
+        function(h) h.live.nodes[3] = { slot = 3, id = 30, state = "REACHABLE" }; h:take(3) end,
+        function(h) h:take(99) end,
+        function(h) h.T.CloseInteraction(); h:advance(0.6); h:take(3) end,
+        function(h) h.T.SetSnapshot(nil) end,
+        function(h) h.T.CloseInteraction(); h.T.SetSnapshot(h.live) end,
+    }) do
+        local h = harness()
+        local queued = h:queue()
+        h.ns.Timings.Lookup = function() return 100 end
+        h:take()
+        h:advance(0.4)
+        change(h)
+        h.context.onTaxi = true
+        h:advance(5)
+        equal(h.T.Remaining(), nil)
+        h.context.onTaxi = false
+        h:advance(0.2)
+        equal(h.saved, 0)
+        equal(#h.confirmations, 0)
+        equal(h.db.queue, queued)
+        equal(#h.timers, 0)
+    end
+end)
+
+test("a retry gets its own takeoff window, including after an untrackable selection", function()
+    for _, interrupted in ipairs({ false, true }) do
+        local h = harness()
+        h.ns.Timings.Lookup = function() return 100 end
+        h:take()
+        h:advance(2.8)
+        if interrupted then h:take(99) end
+        h:take()
+        h:advance(0.6)
+        equal(#h.timers, 1)
+        equal(h.T.Remaining(), nil)
+        h:fly(5)
+        equal(h.saved, 1)
+        near(h:duration(), 5)
+        equal(#h.timers, 0)
+    end
+end)
+
+test("a different timed selection replaces the previous destination and estimate", function()
+    local h = harness()
+    h.live.nodes[3] = { id = 30, slot = 3, state = "REACHABLE", route = {
+        key = "10:30", points = { h.live.nodes[2].route.points[1],
+            { id = 30, x = 0.7, y = 0.4, instanceID = 0, worldX = 1000, worldY = 500 } },
+    } }
+    h.ns.Model.RecordSnapshot(h.db, h.live, 0)
+    h.ns.Timings.Lookup = function(_, _, _, dest) return dest == 30 and 150 or 90 end
+    h:take()
+    h:advance(0.4)
+    h:take(3)
+    h.context.onTaxi = true
+    h:advance(0.2)
+    near(h.T.Remaining(), 150)
+    h:advance(4.8)
+    h.context.onTaxi = false
+    h:advance(0.2)
+    equal(h:duration(), nil)
+    near(h.ns.Model.GetRoute(h.db, 1415, 10, 30).duration, 5)
+    equal(h.saved, 1)
+end)
+
+test("an immediate departure settles the previous landing before starting a new timer", function()
+    local h = harness()
+    h.ns.Timings.Lookup = function() return 30 end
+    h:take()
+    h.context.onTaxi = true
+    h:advance(4)
+    h:take(99) -- An invalid selection mid-flight must leave the running clock alone.
+    near(h.T.Remaining(), 26.2)
+    equal(#h.timers, 1)
+    h.context.onTaxi = false
+    h:advance(0.05)
+    h:take()
+    near(h:duration(), 3.85)
+    equal(h.T.Remaining(), nil)
+    h:fly(7)
+    near(h:duration(), 7)
+    equal(h.saved, 2)
+    equal(#h.timers, 0)
+end)
+
 test("early landing at another flight point is ignored", function()
     local h = harness()
     h:take()
@@ -377,10 +464,10 @@ test("countdown falls back to the InFlight estimate and is absent without any ti
     local h = harness()
     h.ns.API.Faction = function() return 1 end
     h.estimate = 90
-    h.ns.Timings = { Lookup = function(faction, mapID, sourceID, destinationID, route)
+    h.ns.Timings.Lookup = function(faction, mapID, sourceID, destinationID, route)
         h.lookup = { faction, mapID, sourceID, destinationID, route.key }
         return h.estimate
-    end }
+    end
     h:take()
     h.context.onTaxi = true
     h:advance(0.2)
@@ -394,6 +481,29 @@ test("countdown falls back to the InFlight estimate and is absent without any ti
     h.context.onTaxi = true
     h:advance(0.2)
     equal(h.T.Remaining(), nil)
+end)
+
+test("countdown uses the shared resolver, applies speed once and measures past the estimate", function()
+    local h = harness()
+    h.factor = 1.2
+    h.ns.API.Faction = function() return 2 end
+    h.ns.Timings = { Resolve = function(db, faction, mapID, sourceID, destinationID, route)
+        h.resolved = db == h.db and route == h.live.nodes[2].route
+            and table.concat({ faction, mapID, sourceID, destinationID }, ":")
+        return 1.2, "Estimated"
+    end }
+    h:take()
+    equal(h.resolved, "2:1415:10:20")
+    h.context.onTaxi = true
+    h:advance(0.2)
+    near(h.T.Remaining(), 1)
+    h:advance(3.8)
+    equal(h.T.Remaining(), 0)
+    equal(h.saved, 0)
+    h.context.onTaxi = false
+    h:advance(0.2)
+    equal(h.T.Remaining(), nil)
+    near(h:duration(), 4.8)
 end)
 
 for _, entry in ipairs(tests) do
