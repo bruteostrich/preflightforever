@@ -2,7 +2,7 @@ local addonName, ns = ...
 local M, A = ns.Model, ns.API
 local events = CreateFrame("Frame")
 ns.events = events
-ns.version = "0.7.9"
+ns.version = "0.7.10"
 local session = 0
 
 function ns.Print(message)
@@ -272,6 +272,12 @@ local function onEvent(_, event, arg)
         if type(ns.db.showDestinationTooltips) ~= "boolean" then ns.db.showDestinationTooltips = true end
         local savedQueue = ns.db.queue
         ns.db.queue = nil
+        -- A previous version could choose a druid-only departure for anyone.
+        -- Only reject a saved trip when the client confirms the restriction.
+        if type(savedQueue) == "table" and A.CanUseTaxiNode
+            and (A.CanUseTaxiNode(savedQueue.sourceID) == false or A.CanUseTaxiNode(savedQueue.destinationID) == false) then
+            savedQueue = nil
+        end
         -- Preserve an accepted party request awaiting its first live check.
         local pending = type(savedQueue) == "table" and ns.Party and ns.Party.CanRestorePending(savedQueue)
         if type(savedQueue) == "table" and (ns.db.learned[savedQueue.destinationID] == true or pending) then

@@ -38,11 +38,27 @@ local function ID(value)
     if value and value > 0 and value == math.floor(value) then return value end
 end
 
--- Some retired nodes have the exact position of an active flight master.
--- The build's retired IDs work across client languages and cached map names.
+-- Nighthaven's two outbound druid services are separate from the ordinary
+-- Moonglade masters (49 and 69). The remote map can list them for any class.
+-- Use the stable IDs and class token even on localized clients and old saves.
+function A.CanUseTaxiNode(id)
+    if id == 62 or id == 63 then
+        local _, class = Call(UnitClass, "player")
+        if type(class) ~= "string" or class == "" then return nil end
+        if class ~= "DRUID" then return false end
+        local faction = A.Faction()
+        if not faction then return nil end
+        return id == (faction == 2 and 62 or 63)
+    end
+    return not (ns.RetiredTaxiNodes and ns.RetiredTaxiNodes[id])
+end
+
 local function ActiveTaxiID(value)
     local id = ID(value)
-    if id and ns.RetiredTaxiNodes and ns.RetiredTaxiNodes[id] then return nil, true end
+    if id then
+        local allowed = A.CanUseTaxiNode(id)
+        if not allowed then return nil, allowed == false end
+    end
     return id
 end
 
@@ -450,7 +466,7 @@ function A.GetLive()
         for index, raw in pairs(rawNodes) do
             local key = ID(index)
             if key then listed, last = listed + 1, math.max(last, key) end
-            local id, retired = ActiveTaxiID(key and Field(raw, "nodeID"))
+            local id, excluded = ActiveTaxiID(key and Field(raw, "nodeID"))
             local name = Name(Field(raw, "name"))
             local slot, rawState = ID(Field(raw, "slotIndex")), Number(Field(raw, "state"))
             if id then
@@ -469,7 +485,7 @@ function A.GetLive()
                 else
                     dropped = true
                 end
-            elseif not retired then
+            elseif not excluded then
                 dropped = true
             end
         end

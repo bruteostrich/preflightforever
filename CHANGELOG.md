@@ -1,5 +1,13 @@
 # Preflight Forever changelog
 
+## 0.7.10
+
+### Fixed the extra red pin in Moonglade
+
+- **Hunters and other non-druids** no longer see Nighthaven as an unknown flight point. Preflight also skips it when choosing the closest flight master, even if an older version saved the pin.
+- **Druids** still see their faction’s Nighthaven service. The regular Alliance and Horde flight masters in Moonglade keep their normal discovery status for every class.
+- On login or reload, Preflight discards an old Nighthaven queue if your character can’t use that service. Your learned flight points and recorded times stay intact.
+
 ## 0.7.9
 
 ### Flight times that account for your route

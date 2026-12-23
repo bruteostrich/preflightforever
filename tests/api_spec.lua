@@ -44,6 +44,7 @@ local function reset()
     CreateVector2D = vector
     issecretvalue = function(value) return value == secret end
     UnitFactionGroup = function() return "Alliance" end
+    UnitClass = function() return "Hunter", "HUNTER" end
     InCombatLockdown = function() return false end
     UnitOnTaxi = function() return false end
     UnitIsDeadOrGhost = function() return false end
@@ -270,6 +271,68 @@ test("the retired pin on Southshore cannot cover its selectable destination", fu
     local snapshot = assert(A.GetLive())
     equal(find(snapshot.nodes, retired), nil)
     assert(find(snapshot.nodes, live[2].nodeID))
+end)
+
+test("hunters see the regular Moonglade master even when standing at Nighthaven", function()
+    assert(loadfile("ZoneConnections.lua"))("PreflightForever", ns)
+    C_Map.GetBestMapForUnit = function() return 1450 end
+    C_Map.GetMapInfo = function(id)
+        if id == 1450 then return { mapType = 3, parentMapID = 1414 } end
+        if id == 1414 then return { mapType = 2, name = "Kalimdor" } end
+    end
+    C_Map.GetPlayerMapPosition = function() return vector(0.5, 0.5) end
+    C_Map.GetWorldPosFromMapPos = function(_, p) return 1, vector(p.x * 1000, p.y * 1000) end
+    C_Map.GetMapPosFromWorldPos = function(_, p, map) return map, vector(p.x / 1000, p.y / 1000) end
+    for _, side in ipairs({ "Alliance", "Horde" }) do
+        local ordinary, druid = side == "Alliance" and 49 or 69, side == "Alliance" and 62 or 63
+        UnitFactionGroup = function() return side end
+        UnitClass = function() return "Chasseur", "HUNTER" end
+        remote = {
+            { nodeID = ordinary, name = "Moonglade", faction = A.Faction(), position = vector(0.7, 0.5) },
+            { nodeID = druid, name = "Nighthaven, Moonglade", faction = A.Faction(),
+                position = vector(0.5, 0.5), isUndiscovered = true },
+        }
+        local db = { observed = { [ordinary] = true } }
+        local function check()
+            local preview = assert(A.GetPreview(db))
+            equal(#preview.nodes, 1)
+            equal(preview.nodes[1].id, ordinary)
+            equal(preview.nodes[1].learned, true)
+            equal(assert(ns.ZoneConnections.FindNearest(preview)).id, ordinary)
+        end
+        check()
+        -- Even a previously confirmed, localized, cache-only pin must be filtered.
+        db.maps = { [1414] = { nodes = { [druid] = { id = druid, name = "Alte Bezeichnung",
+            x = 0.5, y = 0.5, instanceID = 1, worldX = 500, worldY = 500 } } } }
+        db.observed[druid] = true
+        remote[2] = nil
+        check()
+        UnitClass = function() return "Druide", "DRUID" end
+        local preview = assert(A.GetPreview(db))
+        equal(assert(find(preview.nodes, druid)).learned, true)
+        equal(assert(ns.ZoneConnections.FindNearest(preview)).id, druid)
+        equal(A.CanUseTaxiNode(druid == 62 and 63 or 62), false)
+    end
+end)
+
+test("Nighthaven is excluded from both native and legacy slot lists for hunters", function()
+    live[2].nodeID, remote[2].nodeID = 62, 62
+    local native = C_TaxiMap.GetAllTaxiNodes
+    local snapshot = assert(A.GetLive())
+    equal(snapshot.complete, true)
+    equal(find(snapshot.nodes, 62), nil)
+    C_TaxiMap.GetAllTaxiNodes = nil
+    equal(find(assert(A.GetLive()).nodes, 62), nil)
+    C_TaxiMap.GetAllTaxiNodes = native
+    UnitClass = function() return "Druide", "DRUID" end
+    equal(assert(find(assert(A.GetLive()).nodes, 62)).slot, 2)
+    UnitClass = function() return "Druide", secret end
+    snapshot = assert(A.GetLive())
+    equal(find(snapshot.nodes, 62), nil)
+    equal(snapshot.complete, false)
+    equal(find(assert(A.GetPreview({})).nodes, 62), nil)
+    UnitClass = nil
+    equal(find(assert(A.GetPreview({})).nodes, 62), nil)
 end)
 
 test("a known Ironforge to Southshore flight survives an unavailable slot on a later map", function()

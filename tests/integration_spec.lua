@@ -85,6 +85,13 @@ local function harness(options)
         ResetPosition = function() h.reset = true end,
     }
     assert(loadfile("Model.lua"))("PreflightForever", ns)
+    if options.class then
+        local adapter = {}
+        assert(loadfile("API.lua"))("PreflightForever", adapter)
+        UnitFactionGroup = function() return "Alliance" end
+        UnitClass = function() return "Localized", options.class end
+        ns.API.CanUseTaxiNode = adapter.API.CanUseTaxiNode
+    end
     if options.tracker then
         assert(loadfile("Timings.lua"))("PreflightForever", ns)
         GetTime = function() return h.now end
@@ -278,6 +285,17 @@ test("load migration restores a previously reachable destination and its queue",
     equal(h.ns.db.observed[20], true)
     equal(h.ns.db.learned[20], true)
     equal(h.ns.db.queue.destinationID, 20)
+end)
+
+test("an old Nighthaven departure can only be restored for a druid", function()
+    local function restore(class, sourceID)
+        local h = harness({ class = class, db = { observed = { [27] = true },
+            queue = { sourceID = sourceID, destinationID = 27, mapID = 1414 } } })
+        return h.ns.db.queue
+    end
+    equal(restore("HUNTER", 62), nil)
+    equal(restore("HUNTER", 49).sourceID, 49)
+    equal(restore("DRUID", 62).sourceID, 62)
 end)
 
 test("opening the exact source revalidates the destination's newest slot", function()
